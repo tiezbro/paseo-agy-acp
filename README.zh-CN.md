@@ -2,7 +2,7 @@
 
 [English](./README.md) | [中文](./README.zh-CN.md) | [Changelog](./CHANGELOG.md)
 
-`paseo-agy-acp` 将 Google 官方独立 Antigravity ACP 内核接入 Paseo。[最新稳定版（`2.11.1`）](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v2.11.1)锁定 [Google 官方 `agy_acp_server` `1.5.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v2.11.1/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L18)。Linux x86_64 托管安装会附加兼容层，无需修改 Paseo。
+`paseo-agy-acp` 将 Google 官方独立 Antigravity ACP 内核接入 Paseo。[最新稳定版（`2.12.0`）](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v2.12.0)锁定 [Google 官方 `agy_acp_server` `1.5.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v2.12.0/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L18)。Linux x86_64 托管安装会附加兼容层，无需修改 Paseo。
 
 <!-- readme:positioning -->
 ## 产品定位
@@ -92,7 +92,7 @@ Paseo → ACP / NDJSON → paseo-agy-acp → agy_acp_server 1.5.2 → Google
 在运行 Paseo daemon 的主机上安装发布包。如果要从源码构建同一个安装包，先切到对应的发布 tag，再按「开发验证」打包。
 
 ```bash
-npm install --global ./paseo-agy-acp-2.11.1.tgz
+npm install --global ./paseo-agy-acp-2.12.0.tgz
 paseo-agy-acp --doctor
 paseo-agy-acp --prepare-kernel
 paseo-agy-acp --login
@@ -126,14 +126,14 @@ paseo-agy-acp --login
 1. 在运行 Paseo daemon 的主机上安装适配器，并按需准备内核。已有 ACP 登录可以直接复用，新账号运行 `paseo-agy-acp --login` 登录。
 
    ```bash
-   npm install --global paseo-agy-acp@2.11.1
+   npm install --global paseo-agy-acp@2.12.0
    paseo-agy-acp --prepare-kernel
    ```
 
 2. 若需要通过配套插件注册 provider，在目标 daemon 的「设置 → 插件」中开启「启用插件」，再在该主机上安装同一 npm 版本中的配套插件。
 
    ```bash
-   paseo plugin install npm:paseo-agy-acp@2.11.1:plugins/paseo-agy-acp
+   paseo plugin install npm:paseo-agy-acp@2.12.0:plugins/paseo-agy-acp
    ```
 
 3. 若 `~/.paseo/config.json` 已有 `agents.providers["paseo-agy-acp"]`，删除该条目中的 `extends` 和 `kind`，由插件注册 provider。保留现有的 `command`、`env` 和其他覆盖配置。下面是覆盖插件默认配置的最小示例。如果 daemon 的 `PATH` 找不到 `paseo-agy-acp`，在 `command` 中填写已安装的可执行文件的绝对路径。
@@ -173,12 +173,28 @@ paseo-agy-acp --login
 | `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT` | 设为 `1` 时，在内核声明支持的前提下使用会话级背景说明。 |
 | `AGY_ACP_DIAGNOSTICS` | 设为 `1` 时向 stderr 输出各阶段耗时（不记录提示正文与凭据）。 |
 | `AGY_ACP_CANCEL_TIMEOUT_MS` | 等待内核确认取消的超时时间（毫秒，正整数，默认 `30000`）。 |
+| `PASEO_AGY_ACP_PROXY_URL` | 当前 Provider 的 ACP 内核使用的可选静态代理，支持 `http://`、`https://`、`socks5://`、`socks5h://`。 |
 
 支持的模式 ID 为 `default`、`auto_edit` 和 `yolo`，旧配置中的 `accept-edits`（对应 `auto_edit`）与 `dangerously-skip-permissions`（对应 `yolo`）继续兼容；未知模式交由内核校验。需先制定计划时，在聊天中发送 `/plan`。
 
-权限请求会保持等待直至答复或取消。若需使用网络代理，请在 provider 环境变量中配置代理地址，并将本地 MCP 端点加入 `NO_PROXY`。
+权限请求会保持等待直至答复或取消。
 
 技能发现涵盖配置目录、工作区根目录、全局 Gemini/Agents/Codex 目录及 Paseo 兼容目录，同名时工作区技能优先于全局技能。设置 `user-invocable: false` 可在斜杠菜单中隐藏该技能。会话级只读 MCP 服务 `paseo_skills` 仅读取已发现的技能目录，单文件上限 1 MiB。
+
+### 给 Pro 和 Max 分别设置代理
+
+在 `agents.providers` 里按实际 Provider ID 找到两个现有条目，保留各自的启动命令和登录目录，分别在各自的 `env` 里加一项：
+
+| Provider | 各自的 `env` 字段 | 示例值 |
+| --- | --- | --- |
+| Antigravity Pro | `PASEO_AGY_ACP_PROXY_URL` | `http://pro-proxy.example:8080` |
+| Antigravity Max | `PASEO_AGY_ACP_PROXY_URL` | `socks5h://max-proxy.example:1080` |
+
+填了这个值，适配器就为内核设置大小写两套 `HTTP_PROXY`、`HTTPS_PROXY`，合并原有的 `NO_PROXY` 和 `no_proxy`，并补上 `localhost`、`127.0.0.1`、`::1`，让本机 MCP 继续直连。若旁路列表里有 `*` 或目标服务的域名，想让该目标走代理时应先移除对应项。留空则沿用现有环境。重载 Paseo 配置后，新建 agent 才会用新设置。
+
+手动登录时，在 daemon 主机的终端中设置同一个代理和该 Provider 的原登录目录（如果原来用的是 `GEMINI_HOME`，就设置同一个值），再运行 `paseo-agy-acp --login`。该设置也覆盖 `--usage` 启动的内核；浏览器授权页、内核准备时下载文件、其他应用各用自己的网络配置。需要让代理解析域名时，优先选 `socks5h://`；部分客户端会把 `socks5://` 的域名交给本机解析。
+
+在 daemon 主机上，用与每个 Provider 相同的环境分别运行 `paseo-agy-acp --check-egress`（需要 curl）。命令向 `https://api.ipify.org/` 发出一次 HTTPS 请求，只显示对方看到的 IPv4 或 IPv6。也可以在参数后追加自有的 HTTPS 回显地址，响应正文只需包含一个 IP。这个结果遵循旁路设置，只证明到回显站的路径。要验收实际模型流量，每个 Provider 各开一个新会话，再到对应代理的连接日志核对。代理凭据请留在私有配置里，不要放进命令参数、共享日志或截图。
 
 <!-- readme:operations -->
 ## 运维与验收

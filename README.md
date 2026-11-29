@@ -2,7 +2,7 @@
 
 [English](./README.md) | [中文](./README.zh-CN.md) | [Changelog](./CHANGELOG.md)
 
-`paseo-agy-acp` connects Paseo to Google's standalone Antigravity ACP kernel. The [latest stable release (`2.11.1`)](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v2.11.1) pins [Google's `agy_acp_server` `1.5.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v2.11.1/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L18). Managed Linux x86_64 installs add a compatibility layer. No changes to Paseo are required.
+`paseo-agy-acp` connects Paseo to Google's standalone Antigravity ACP kernel. The [latest stable release (`2.12.0`)](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v2.12.0) pins [Google's `agy_acp_server` `1.5.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v2.12.0/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L18). Managed Linux x86_64 installs add a compatibility layer. No changes to Paseo are required.
 
 <!-- readme:positioning -->
 ## Purpose
@@ -92,7 +92,7 @@ Session history is stored by the kernel; the adapter has no scheduling database 
 Install the published package on the host running the Paseo daemon. To build the same tarball from source, check out the matching release tag first, then follow the Development section.
 
 ```bash
-npm install --global ./paseo-agy-acp-2.11.1.tgz
+npm install --global ./paseo-agy-acp-2.12.0.tgz
 paseo-agy-acp --doctor
 paseo-agy-acp --prepare-kernel
 paseo-agy-acp --login
@@ -126,14 +126,14 @@ On Paseo 0.17.4 or later, the companion plugin can register the `paseo-agy-acp` 
 1. On the Paseo daemon host, install the adapter and prepare the kernel if needed. Reuse your existing ACP sign-in or run `paseo-agy-acp --login` for a new account.
 
    ```bash
-   npm install --global paseo-agy-acp@2.11.1
+   npm install --global paseo-agy-acp@2.12.0
    paseo-agy-acp --prepare-kernel
    ```
 
 2. If you want the companion plugin to register the provider, turn on **Enable plugins** under **Settings → Plugins** for the target daemon, then install the plugin from the same npm release.
 
    ```bash
-   paseo plugin install npm:paseo-agy-acp@2.11.1:plugins/paseo-agy-acp
+   paseo plugin install npm:paseo-agy-acp@2.12.0:plugins/paseo-agy-acp
    ```
 
 3. If you already have an `agents.providers["paseo-agy-acp"]` entry in `~/.paseo/config.json`, remove its `extends` and `kind` fields so the plugin registers the provider. Keep any existing `command`, `env`, and other overrides. Here is a minimal example for overriding the plugin's provider settings. If your daemon cannot find `paseo-agy-acp` on its `PATH`, set `command` to the absolute path of the installed executable.
@@ -173,12 +173,28 @@ Upgrade the adapter and plugin together.
 | `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT` | Set to `1` to use session-level background instructions when advertised by the kernel. |
 | `AGY_ACP_DIAGNOSTICS` | Set to `1` to log stage timings to stderr (omits prompt text and credentials). |
 | `AGY_ACP_CANCEL_TIMEOUT_MS` | Cancellation acknowledgement timeout in milliseconds; positive integer (default: `30000`). |
+| `PASEO_AGY_ACP_PROXY_URL` | Optional static proxy for this provider's ACP kernel: `http://`, `https://`, `socks5://`, or `socks5h://`. |
 
 Supported mode IDs are `default`, `auto_edit`, and `yolo`. Existing configurations may still use `accept-edits` (`auto_edit`) or `dangerously-skip-permissions` (`yolo`), while unknown modes are validated by the kernel. Use `/plan` in chat to request a plan.
 
-Permission requests stay open until answered or cancelled. When using a network proxy, configure its environment variables on the provider and add local MCP endpoints to `NO_PROXY`.
+Permission requests stay open until answered or cancelled.
 
 Skill discovery scans configured directories, workspace roots, global Gemini/Agents/Codex roots, and Paseo compatibility directories, with workspace skills overriding global skills of the same name. Setting `user-invocable: false` hides a skill from the slash menu. The session's read-only `paseo_skills` MCP server only reads discovered skill directories, up to 1 MiB per file.
+
+### Set a separate proxy for Pro and Max
+
+In `agents.providers`, find the two existing provider entries by their actual IDs. Keep each provider's existing command and login directory, and add this field to its own `env`:
+
+| Provider | Field in its own `env` | Example |
+| --- | --- | --- |
+| Antigravity Pro | `PASEO_AGY_ACP_PROXY_URL` | `http://pro-proxy.example:8080` |
+| Antigravity Max | `PASEO_AGY_ACP_PROXY_URL` | `socks5h://max-proxy.example:1080` |
+
+With this setting, the adapter sets both cases of `HTTP_PROXY` and `HTTPS_PROXY` for the kernel. It combines existing `NO_PROXY` and `no_proxy` entries and adds `localhost`, `127.0.0.1`, and `::1` for local MCP. Remove `*` or a destination hostname from the bypass list if you want that destination to use the proxy. Without the new setting, the adapter passes the existing environment through unchanged. Reload Paseo's configuration and start a new agent to apply the change.
+
+For manual login on the daemon host, set the same proxy and the provider's existing login directory (for example, `GEMINI_HOME` if that's how it is configured) in the terminal, then run `paseo-agy-acp --login`. This setting also applies to the kernel used by `--usage`. The browser's Google authorization page, kernel preparation downloads, and other applications use their own network settings. Use `socks5h://` for proxy-side DNS on clients that distinguish it from `socks5://`.
+
+From each provider's matching environment on the daemon host, run `paseo-agy-acp --check-egress` (requires curl). It sends one HTTPS request to `https://api.ipify.org/` and prints only the observed IPv4 or IPv6 address. To use your own service that returns a plain IP, pass its HTTPS URL after the flag. The check respects the bypass list and verifies the route to that service. To verify model traffic, start one new session per provider and match each request against the intended proxy's connection logs. Keep proxy credentials in private configuration and out of command arguments, shared logs, and screenshots.
 
 <!-- readme:operations -->
 ## Operations and verification

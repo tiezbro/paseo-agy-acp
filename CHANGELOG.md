@@ -2,6 +2,13 @@
 
 All notable changes to `paseo-agy-acp` are recorded here.
 
+## 2.12.0 - 2026-11-29
+
+### Added
+
+- Set a static proxy per ACP provider with `PASEO_AGY_ACP_PROXY_URL`. Antigravity Pro and Max can use different HTTP, HTTPS, SOCKS5, or SOCKS5H proxies. Local MCP stays on loopback; existing environments behave as before when the setting is absent.
+- Check the visible IPv4 or IPv6 address from each provider's environment with `paseo-agy-acp --check-egress`. See the [configuration guide](README.md#set-a-separate-proxy-for-pro-and-max) for login scope and live proxy verification.
+
 ## 2.11.1 - 2026-11-28
 
 ### Fixed
