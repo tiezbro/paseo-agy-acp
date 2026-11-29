@@ -6,6 +6,7 @@ import { runOfficialLogin } from "./official-kernel/login.js";
 import { runOfficialKernel } from "./official-kernel/run.js";
 import { inspectOfficialKernel, prepareOfficialKernel } from "./official-kernel/kernel-commands.js";
 import { queryOfficialQuota } from "./official-kernel/usage.js";
+import { checkEgress, providerProxyEnvironment } from "./official-kernel/egress.js";
 
 const argv = process.argv;
 const require = createRequire(import.meta.url);
@@ -34,24 +35,21 @@ if (argv.includes("--version")) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;
   }
-} else if (argv.includes("--usage")) {
+} else {
   try {
-    const report = await queryOfficialQuota(process.env);
-    process.stdout.write(`${JSON.stringify(report)}\n`);
+    const env = providerProxyEnvironment(process.env);
+    if (argv[2] === "--check-egress") {
+      process.stdout.write(`${await checkEgress(env, argv[3])}\n`);
+    } else if (argv.includes("--usage")) {
+      process.stdout.write(`${JSON.stringify(await queryOfficialQuota(env))}\n`);
+    } else if (argv.includes("--login")) {
+      process.exit(await runOfficialLogin(env, version));
+    } else {
+      resolveAcpKernel(env, argv);
+      await runOfficialKernel({ env, version });
+    }
   } catch (error) {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;
-  }
-} else if (argv.includes("--login")) {
-  const code = await runOfficialLogin(process.env, version);
-  process.exit(code);
-} else {
-  try {
-    resolveAcpKernel(process.env, argv);
-    await runOfficialKernel({ env: process.env, version });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`${message}\n`);
-    process.exit(1);
   }
 }
