@@ -2,6 +2,17 @@
 
 All notable changes to `paseo-agy-acp` are recorded here.
 
+## 2.13.0 - 2026-11-30
+
+### Added
+
+- Read a separate ACP protocol config from `$GEMINI_HOME/antigravity-acp/config.json` for each provider. Set `"disableSubagents": true` to disable built-in subagents, including the browser subagent, when starting, loading, or resuming ACP sessions. Existing tool restrictions are preserved.
+- Document how to run separate Antigravity accounts side by side in Paseo, how to send the other options supported by the official ACP kernel, and how to move an existing provider to the standard directory.
+
+### Upgrade
+
+- The config file is optional. Existing provider directories, settings, credentials, and conversations stay in place. Keep the provider's existing `GEMINI_HOME` or follow the [manual migration guide](README.md#migrate-an-existing-installation). The managed Google ACP kernel remains at `1.5.2`.
+
 ## 2.12.0 - 2026-11-29
 
 ### Added

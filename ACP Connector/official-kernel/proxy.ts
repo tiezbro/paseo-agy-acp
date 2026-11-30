@@ -24,6 +24,7 @@ import { bridgeOfficialMcpServers, McpProtocolBridge } from "./mcp-protocol-brid
 import { rewriteMcpServers } from "./mcp-rewrite.js";
 import { describeOfficialModes, rewriteModeFields } from "./mode-map.js";
 import { createNdjsonParser, encodeNdjson } from "./ndjson.js";
+import { disableSubagents } from "./protocol-config.js";
 import { augmentAvailableCommands, type AvailableCommand } from "./skill-commands.js";
 import { SessionSkillMcpServer } from "./skill-mcp.js";
 import { createKernelDiagnostics } from "./observability.js";
@@ -63,6 +64,7 @@ export interface OfficialKernelProxyOptions {
   version: string;
   /** Directory shared with the pinned compatibility module for fenced terminal state. */
   kernelEventDirectory?: string;
+  subagentFilterDirectory?: string;
 }
 
 export class OfficialKernelProxy {
@@ -87,6 +89,7 @@ export class OfficialKernelProxy {
   readonly #inFlight = new Set<Promise<void>>();
   readonly #kernelEvents = new KernelEventTracker();
   readonly #terminalStates: KernelTerminalStateStore;
+  readonly #subagentFilterDirectory: string | undefined;
   #noticeSequence = 0;
   #sessionNewTail: Promise<void> = Promise.resolve();
   #closed = false;
@@ -105,6 +108,7 @@ export class OfficialKernelProxy {
     this.#skillMcp = new SessionSkillMcpServer(this.#env);
     this.#diagnostics = createKernelDiagnostics({ env: this.#env });
     this.#terminalStates = new KernelTerminalStateStore(options.kernelEventDirectory);
+    this.#subagentFilterDirectory = options.subagentFilterDirectory;
   }
 
   /**
@@ -294,6 +298,10 @@ export class OfficialKernelProxy {
       this.#requestTimings.set(request.id, this.#diagnostics.start("initialize", { requestId: request.id }));
     }
     if (request.method === SESSION_NEW_METHOD || request.method === SESSION_LOAD_METHOD || request.method === SESSION_RESUME_METHOD) {
+      if (this.#subagentFilterDirectory !== undefined) {
+        params = await disableSubagents(params, this.#subagentFilterDirectory, request.method !== SESSION_NEW_METHOD);
+        if (this.#closed || this.#stopping) return;
+      }
       const cwd = extractCwd(params, this.#env);
       if (cwd && isRecord(params)) params = { ...params, cwd };
       else if (cwd && params === undefined) params = { cwd };
