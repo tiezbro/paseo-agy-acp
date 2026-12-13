@@ -73,112 +73,115 @@ describe("official kernel selection", () => {
     expect(() => resolveAcpKernel({}, ["--legacy-kernel"])).toThrow(/scraper kernel was removed/);
   });
 
-  it("adds --uid= only for the official .par binary on Linux", () => {
-    expect(officialSpawnArgs("/tmp/agy_acp_server.par", "linux")).toEqual(["--uid="]);
-    expect(officialSpawnArgs("/tmp/agy_acp_server.par", "darwin")).toEqual([]);
-    expect(officialSpawnArgs("/tmp/agy_acp_server.par", "win32")).toEqual([]);
-    expect(officialSpawnArgs(fakeOfficialAgent, "linux")).toEqual([]);
-    expect(officialSpawnArgs(fakeOfficialAgent, "darwin")).toEqual([]);
+  it("builds 1.5.29 antigravity-cli spawn args, isolation flags, and 6-platform Registry download manifest", () => {
+    expect(officialSpawnArgs("/tmp/antigravity")).toEqual(["acp", "--process-per-session"]);
+    expect(officialSpawnArgs("/tmp/antigravity", { mode: "login" })).toEqual(["acp", "--login"]);
+    expect(
+      officialSpawnArgs("/tmp/antigravity", {
+        mode: "acp",
+        config: { sandbox: true, dangerouslySkipPermissions: true, agent: "reviewer", addDirs: ["/extra-a", "/extra-b"] }
+      })
+    ).toEqual([
+      "acp",
+      "--process-per-session",
+      "--sandbox",
+      "--dangerously-skip-permissions",
+      "--agent",
+      "reviewer",
+      "--add-dir",
+      "/extra-a",
+      "--add-dir",
+      "/extra-b"
+    ]);
     expect(resolveOfficialBinary({ PASEO_AGY_ACP_OFFICIAL_BIN: fakeOfficialAgent })).toBe(fakeOfficialAgent);
-    expect(managedOfficialKernelRoot("/home/user")).toBe("/home/user/.local/opt/agy-acp-server-1.5.2");
+    expect(managedOfficialKernelRoot("/home/user")).toBe("/home/user/.local/opt/antigravity-cli-1.5.29");
     expect(usesManagedOfficialKernel(undefined, "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("", "/home/user")).toBe(true);
+    expect(usesManagedOfficialKernel("/home/user/.local/opt/antigravity-cli-1.5.29/antigravity", "/home/user")).toBe(true);
+    expect(usesManagedOfficialKernel("/home/user/.local/opt/agy-acp-server-1.5.2/agy-acp-server-canary", "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("/home/user/.local/opt/agy-acp-server-1.4.5/agy-acp-server-canary", "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("/home/user/.local/opt/paseo-agy-acp-kernel-compat/agy-acp-kernel-compat-active", "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("/home/user/.local/opt/agy-acp-server-agy_acp_server_20260818_01_RC01/agy-acp-server-canary", "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel(fakeOfficialAgent, "/home/user")).toBe(false);
     expect(officialKernelDownload("linux", "x64")).toMatchObject({
-      url: expect.stringContaining("agy-acp-server-1.5.2-linux-x86_64.zip"),
-      sha256: "99dd8612450805011619d7b8447ce374c289e00549d8557f36790e1dd6256852"
+      format: "tar.gz",
+      binaryName: "antigravity",
+      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/linux-x64/cli_linux_x64.tar.gz"),
+      sha256: "617ab53be8c77ad6c496ca9d3d108f569612b82785d639c69c45b0075b263555"
     });
     expect(officialKernelDownload("linux", "arm64")).toMatchObject({
-      url: expect.stringContaining("agy-acp-server-1.5.2-linux-arm64.zip"),
-      sha256: "e729e05ef54ef0763e48900032466b47fa7c9939cde257f93ba49410ab577acb"
+      format: "tar.gz",
+      binaryName: "antigravity",
+      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/linux-arm/cli_linux_arm64.tar.gz"),
+      sha256: "b9669b72775e0fe604ae71389b2b4fd34bf4a0dc8ed4edae7806349a677a6a20"
     });
     expect(officialKernelDownload("darwin", "arm64")).toMatchObject({
-      url: expect.stringContaining("agy-acp-server-1.5.2-darwin-arm64.zip"),
-      sha256: "123a16d5c40a8ac99e20f01a62b68dd860fd96b1c528dfb8eaa37ca8733d4845"
+      format: "tar.gz",
+      binaryName: "antigravity",
+      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/darwin-arm/cli_mac_arm64.tar.gz"),
+      sha256: "66fd36a9d337ab7328d1c5fc617724c2bc1e4cd42918c4cb59dcaa8e4c26e664"
     });
     expect(officialKernelDownload("darwin", "x64")).toMatchObject({
-      url: expect.stringContaining("agy-acp-server-1.5.2-darwin-x86_64.zip"),
-      sha256: "92addb5580577b5356d35484d72d1a113d9c5312ad766bcb304983aa8e3fbb06"
+      format: "tar.gz",
+      binaryName: "antigravity",
+      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/darwin-x64/cli_mac_x64.tar.gz"),
+      sha256: "3a7daf4897fca675e52cba96a81a94feb8f62d78812b22c27d80621f3acecf5d"
     });
     expect(officialKernelDownload("win32", "x64")).toMatchObject({
-      binaryName: "agy_acp_server.exe",
-      sha256: "5cbadd4f4df698572473d8890fc26ec2dc1724501f06e3a963941daec2bd21d6"
+      format: "binary",
+      binaryName: "cli_windows_x64.exe",
+      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/windows-x64/cli_windows_x64.exe"),
+      sha256: "1e6bc614f11310a6c6e9c6d643d3309f071d7d9f099e7e24c9007f0fea59e88c"
     });
     expect(officialKernelDownload("win32", "arm64")).toMatchObject({
-      url: expect.stringContaining("agy-acp-server-1.5.2-windows-arm64.zip"),
-      sha256: "8a4b2ea8df2ffefae33309348752e9119d21a6d36090c0eb48631c2e8f5781ab"
+      format: "binary",
+      binaryName: "cli_windows_arm64.exe",
+      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/windows-arm/cli_windows_arm64.exe"),
+      sha256: "be5ea15ffb58c82f7f59ee028b0d59bde28e9ef18287671c6325810d4573fb59"
     });
-    expect(officialKernelDownload("linux", "x64").compat).toBe(true);
-    expect(officialKernelDownload("darwin", "arm64").compat).toBe(false);
   });
 });
 
 describe("official kernel login", () => {
-  it("forwards a pasted OAuth callback URL after the kernel prints its authorization URL", async () => {
+  it("delegates to native antigravity acp --login with stdin code paste and isolation", async () => {
     const directory = tempDir("paseo-official-login-");
+    const geminiHome = path.join(directory, "acct-1");
     const kernel = path.join(directory, "fake-login-kernel.mjs");
-    const callbackSignal = path.join(directory, "callback-received");
-    let callbackReceived = false;
-    const callbackServer = createServer((_request, response) => {
-      callbackReceived = true;
-      writeFileSync(callbackSignal, "received");
-      response.end("OAuth callback accepted");
-    });
-    await new Promise<void>((resolve) => callbackServer.listen(0, "127.0.0.1", resolve));
-    const address = callbackServer.address();
-    if (!address || typeof address === "string") throw new Error("callback test server did not listen");
     writeFileSync(
       kernel,
       `#!/usr/bin/env node
-import { existsSync } from "node:fs";
 import readline from "node:readline";
+if (!process.argv.includes("acp") || !process.argv.includes("--login")) process.exit(2);
 const rl = readline.createInterface({ input: process.stdin });
-let authenticateId;
-rl.on("line", (line) => {
-  const message = JSON.parse(line);
-  if (message.method === "initialize") {
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }) + "\\n");
-  } else if (message.method === "authenticate") {
-    authenticateId = message.id;
-    process.stdout.write("https://accounts.example/authorize\\n");
-    const waitForCallback = setInterval(() => {
-      if (!existsSync(process.env.TEST_CALLBACK_SIGNAL)) return;
-      clearInterval(waitForCallback);
-      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: authenticateId, result: {} }) + "\\n");
-    }, 10);
-  }
+rl.once("line", (line) => {
+  rl.close();
+  process.exit(line.trim() === "4/test-auth-code" ? 0 : 3);
 });
 `
     );
     chmodSync(kernel, 0o755);
     const input = new PassThrough();
-    input.end(`http://127.0.0.1:${address.port}/?code=example\n`);
+    input.end("4/test-auth-code\n");
 
-    try {
-      await expect(
-        runOfficialLogin(
-          { ...process.env, PASEO_AGY_ACP_OFFICIAL_BIN: kernel, TEST_CALLBACK_SIGNAL: callbackSignal },
-          "test",
-          input
-        )
-      ).resolves.toBe(0);
-      expect(callbackReceived).toBe(true);
-    } finally {
-      await new Promise<void>((resolve) => callbackServer.close(() => resolve()));
-    }
+    await expect(
+      runOfficialLogin(
+        { ...process.env, HOME: directory, GEMINI_HOME: geminiHome, PASEO_AGY_ACP_OFFICIAL_BIN: kernel },
+        "3.0.0",
+        input
+      )
+    ).resolves.toBe(0);
   });
 });
 
 describe("official kernel adapters", () => {
-  it("maps Paseo/scraper modes onto the official live mode ids", () => {
-    expect(mapToOfficialModeId("accept-edits")).toBe("auto_edit");
-    expect(mapToOfficialModeId("dangerously-skip-permissions")).toBe("yolo");
+  it("maps legacy aliases onto antigravity-cli 1.5.29 live mode ids", () => {
+    expect(mapToOfficialModeId("accept-edits")).toBe("accept-edits");
+    expect(mapToOfficialModeId("auto_edit")).toBe("accept-edits");
+    expect(mapToOfficialModeId("accept_edits")).toBe("accept-edits");
     expect(mapToOfficialModeId("plan")).toBe("plan");
-    expect(rewriteModeFields({ modeId: "accept-edits", currentModeId: "plan" })).toEqual({
-      modeId: "auto_edit",
+    expect(mapToOfficialModeId("auto")).toBe("auto");
+    expect(rewriteModeFields({ modeId: "auto_edit", currentModeId: "plan" })).toEqual({
+      modeId: "accept-edits",
       currentModeId: "plan"
     });
   });
@@ -313,14 +316,14 @@ describe("official kernel proxy", () => {
           method: "session/new",
           params: {
             cwd: home,
-            modeId: "accept-edits",
+            modeId: "auto_edit",
             mcpServers: [{ name: "paseo", type: "http", url: "http://127.0.0.1:9", headers: { K: "V" } }]
           }
         });
         const created = await waitFor((message) => "id" in message && message.id === 2);
         expect(created).toMatchObject({
           result: {
-            modeId: "auto_edit",
+            modeId: "accept-edits",
             mcpServers: expect.arrayContaining([expect.objectContaining({ type: "http", headers: [{ name: "K", value: "V" }] })])
           }
         });
@@ -571,7 +574,7 @@ describe("official kernel proxy", () => {
       );
       const initialized = await collected.waitFor((message) => "id" in message && message.id === 1);
       expect(initialized).toMatchObject({
-        result: { agentInfo: { name: "agy-acp", version: "2.13.0" } }
+        result: { agentInfo: { name: "agy-acp", version: "3.0.0" } }
       });
     } finally {
       child.stdin.end();

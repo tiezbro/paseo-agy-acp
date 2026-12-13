@@ -3,12 +3,8 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { TurnClaim, raceClaim, isTurnCancelled } from "../acp/session/turn-claim.js";
 import { extractCwd, extractSessionId, PaseoSessionContext } from "./context.js";
-import { blankTurnError, isSuccessfulEndTurn, sessionUpdateShowsVisibleOutput, shouldRejectBlankTurn } from "./errors.js";
-import { FixedModelEffort } from "./fixed-model-effort.js";
+import { blankTurnError, sessionUpdateShowsVisibleOutput, shouldRejectBlankTurn } from "./errors.js";
 import { overlayProductIdentity } from "./identity.js";
-import { KernelEventTracker, type KernelBackendNotice, type KernelNotice } from "./kernel-event-tracker.js";
-import type { KernelEvent } from "./kernel-events.js";
-import { KernelTerminalStateStore, type KernelTerminalState } from "./kernel-terminal-state.js";
 import {
   isJsonRpcFailure,
   isJsonRpcNotification,
@@ -22,24 +18,40 @@ import {
 } from "./json-rpc.js";
 import { bridgeOfficialMcpServers, McpProtocolBridge } from "./mcp-protocol-bridge.js";
 import { rewriteMcpServers } from "./mcp-rewrite.js";
-import { describeOfficialModes, rewriteModeFields } from "./mode-map.js";
+import { describeOfficialModes, rewriteModeFields, type DescribeOfficialModesOptions } from "./mode-map.js";
 import { createNdjsonParser, encodeNdjson } from "./ndjson.js";
-import { disableSubagents } from "./protocol-config.js";
+import { createKernelDiagnostics } from "./observability.js";
+import { applyEagerMcpMeta, type ProviderProtocolConfig } from "./protocol-config.js";
 import { augmentAvailableCommands, type AvailableCommand } from "./skill-commands.js";
 import { SessionSkillMcpServer } from "./skill-mcp.js";
-import { createKernelDiagnostics } from "./observability.js";
-import { SystemMessageFolder } from "./system-message-fold.js";
+import { terminateKernelProcess } from "./spawn.js";
 
 const INITIALIZE_METHOD = "initialize";
 const SESSION_NEW_METHOD = "session/new";
 const SESSION_LOAD_METHOD = "session/load";
 const SESSION_RESUME_METHOD = "session/resume";
+const SESSION_FORK_METHOD = "session/fork";
 const SESSION_CLOSE_METHOD = "session/close";
 const SESSION_PROMPT_METHOD = "session/prompt";
 const SESSION_SET_MODE_METHOD = "session/set_mode";
 const SESSION_SET_CONFIG_METHOD = "session/set_config_option";
 const SESSION_CANCEL_METHOD = "session/cancel";
 const SESSION_UPDATE_METHOD = "session/update";
+
+const SESSION_SETUP_METHODS = new Set([
+  SESSION_NEW_METHOD,
+  SESSION_LOAD_METHOD,
+  SESSION_RESUME_METHOD,
+  SESSION_FORK_METHOD
+]);
+
+const SESSION_PRESENTATION_METHODS = new Set([
+  SESSION_NEW_METHOD,
+  SESSION_LOAD_METHOD,
+  SESSION_RESUME_METHOD,
+  SESSION_FORK_METHOD,
+  SESSION_SET_CONFIG_METHOD
+]);
 
 const PROMPT_STOP_ERRORS = new Map<string, string>([
   ["max_tokens", "The model reached its token limit before finishing."],
@@ -62,9 +74,7 @@ export interface OfficialKernelProxyOptions {
   stdout: Writable;
   env?: NodeJS.ProcessEnv;
   version: string;
-  /** Directory shared with the pinned compatibility module for fenced terminal state. */
-  kernelEventDirectory?: string;
-  subagentFilterDirectory?: string;
+  config?: ProviderProtocolConfig;
 }
 
 export class OfficialKernelProxy {
@@ -72,13 +82,13 @@ export class OfficialKernelProxy {
   readonly #stdin: Readable;
   readonly #stdout: Writable;
   readonly #version: string;
+  readonly #config: ProviderProtocolConfig;
+  readonly #modeOptions: DescribeOfficialModesOptions;
   readonly #pending = new Map<JsonRpcId, PendingClientRequest>();
   readonly #claims = new Map<string, TurnClaim>();
   readonly #sessionCwds = new Map<string, string>();
-  readonly #systemMessageFolder = new SystemMessageFolder();
   readonly #env: NodeJS.ProcessEnv;
   readonly #context: PaseoSessionContext;
-  readonly #fixedModelEffort = new FixedModelEffort();
   readonly #skillMcp: SessionSkillMcpServer;
   readonly #diagnostics: ReturnType<typeof createKernelDiagnostics>;
   readonly #sessionSetup = new Map<JsonRpcId, { native: boolean; token?: string }>();
@@ -87,11 +97,7 @@ export class OfficialKernelProxy {
   readonly #requestTimings = new Map<JsonRpcId, () => void>();
   readonly #mcpBridge = new McpProtocolBridge();
   readonly #inFlight = new Set<Promise<void>>();
-  readonly #kernelEvents = new KernelEventTracker();
-  readonly #terminalStates: KernelTerminalStateStore;
-  readonly #subagentFilterDirectory: string | undefined;
-  #noticeSequence = 0;
-  #sessionNewTail: Promise<void> = Promise.resolve();
+  #sessionCreateTail: Promise<void> = Promise.resolve();
   #closed = false;
   #stopping = false;
   #drainingChild = false;
@@ -104,22 +110,13 @@ export class OfficialKernelProxy {
     this.#stdout = options.stdout;
     this.#version = options.version;
     this.#env = options.env ?? process.env;
-    this.#context = new PaseoSessionContext(this.#env);
+    this.#config = options.config ?? {};
+    this.#modeOptions = {
+      dangerouslySkipPermissions: this.#config.dangerouslySkipPermissions === true
+    };
+    this.#context = new PaseoSessionContext(this.#env, this.#config.nativeSystemContext);
     this.#skillMcp = new SessionSkillMcpServer(this.#env);
     this.#diagnostics = createKernelDiagnostics({ env: this.#env });
-    this.#terminalStates = new KernelTerminalStateStore(options.kernelEventDirectory);
-    this.#subagentFilterDirectory = options.subagentFilterDirectory;
-  }
-
-  /**
-   * Receives a structured progress signal from the pinned compatibility module.
-   * Signals are never terminal outcomes; stale or cross-turn signals are dropped.
-   */
-  observeKernelEvent(event: KernelEvent): void {
-    if (this.#closed) return;
-    const notice = this.#kernelEvents.observe(event);
-    if (notice === undefined) return;
-    this.#writeClient(kernelNoticeMessage(notice, ++this.#noticeSequence));
   }
 
   start(): Promise<void> {
@@ -157,9 +154,9 @@ export class OfficialKernelProxy {
         this.#child.stdout.resume();
         for (const claim of this.#claims.values()) claim.abort();
         this.#child.stdin.end();
-        this.#child.kill?.("SIGTERM");
+        terminateKernelProcess(this.#child, "SIGTERM");
         killTimer = setTimeout(() => {
-          if (!this.#closed) this.#child.kill?.("SIGKILL");
+          if (!this.#closed) terminateKernelProcess(this.#child, "SIGKILL");
         }, 2_000);
         killTimer.unref?.();
       };
@@ -200,13 +197,10 @@ export class OfficialKernelProxy {
           } finally {
             this.#claims.clear();
             this.#sessionCwds.clear();
-            this.#fixedModelEffort.clear();
             this.#sessionSetup.clear();
             this.#skillTokens.clear();
             this.#requestTimings.clear();
             this.#firstOutputs.clear();
-            this.#kernelEvents.clear();
-            this.#terminalStates.clear();
           }
           if (error) throw error;
         })().then(resolve, reject);
@@ -270,18 +264,19 @@ export class OfficialKernelProxy {
       const sessionId = extractSessionId("params" in message ? message.params : undefined);
       if (sessionId) {
         this.#claims.get(sessionId)?.abort();
-        // Cancellation wins over any in-flight progress or terminal signal.
-        this.#kernelEvents.cancelTurn(sessionId);
-        this.#terminalStates.cancel(sessionId);
-        const dispatched = Array.from(this.#pending.values()).some(pending => pending.method === SESSION_PROMPT_METHOD && pending.sessionId === sessionId);
+        const dispatched = Array.from(this.#pending.values()).some(
+          pending => pending.method === SESSION_PROMPT_METHOD && pending.sessionId === sessionId
+        );
         if (dispatched && !this.#cancelTimers.has(sessionId)) {
           const configured = Number(this.#env.AGY_ACP_CANCEL_TIMEOUT_MS);
           const timeout = Number.isSafeInteger(configured) && configured > 0 ? configured : 30_000;
-          const timer = setTimeout(() => this.#shutdown?.(new Error("official kernel did not acknowledge cancellation")), timeout);
+          const timer = setTimeout(
+            () => this.#shutdown?.(new Error("official kernel did not acknowledge cancellation")),
+            timeout
+          );
           timer.unref?.();
           this.#cancelTimers.set(sessionId, timer);
         }
-        for (const update of this.#systemMessageFolder.finish(sessionId)) this.#writeClient(update);
       }
     }
     this.#writeChild(message);
@@ -294,15 +289,12 @@ export class OfficialKernelProxy {
       return;
     }
     if (request.method === INITIALIZE_METHOD) {
-      this.#fixedModelEffort.observeClient(params);
       this.#requestTimings.set(request.id, this.#diagnostics.start("initialize", { requestId: request.id }));
     }
-    if (request.method === SESSION_NEW_METHOD || request.method === SESSION_LOAD_METHOD || request.method === SESSION_RESUME_METHOD) {
-      if (this.#subagentFilterDirectory !== undefined) {
-        params = await disableSubagents(params, this.#subagentFilterDirectory, request.method !== SESSION_NEW_METHOD);
-        if (this.#closed || this.#stopping) return;
-      }
-      const cwd = extractCwd(params, this.#env);
+    if (SESSION_SETUP_METHODS.has(request.method)) {
+      const sourceSessionId = extractSessionId(params);
+      const cwd = extractCwd(params, this.#env) ??
+        (request.method === SESSION_FORK_METHOD && sourceSessionId ? this.#sessionCwds.get(sourceSessionId) : undefined);
       if (cwd && isRecord(params)) params = { ...params, cwd };
       else if (cwd && params === undefined) params = { cwd };
       this.#requestTimings.set(request.id, this.#diagnostics.start("session_setup", { requestId: request.id }));
@@ -310,6 +302,7 @@ export class OfficialKernelProxy {
       params = prepared.params;
       const setup: { native: boolean; token?: string } = { native: prepared.native };
       this.#sessionSetup.set(request.id, setup);
+      const eagerServers: string[] = [...(this.#config.eagerMcpServers ?? [])];
       if (isRecord(params)) {
         const servers = Array.isArray(params.mcpServers) ? params.mcpServers : [];
         const names = new Set(servers.flatMap(server => isRecord(server) && typeof server.name === "string" ? [server.name] : []));
@@ -317,32 +310,27 @@ export class OfficialKernelProxy {
         for (let suffix = 2; names.has(name); suffix++) name = `paseo_skills_${suffix}`;
         const skills = await this.#skillMcp.register(cwd);
         setup.token = skills.token;
+        eagerServers.unshift(name);
         params = { ...params, mcpServers: [...servers, { ...skills.server, name }] };
+        params = applyEagerMcpMeta(params, eagerServers, this.#config.forceAllToolsEager === true);
       }
       if (this.#closed || this.#stopping) return;
     }
-    if (request.method === SESSION_NEW_METHOD) {
+    if (request.method === SESSION_NEW_METHOD || request.method === SESSION_FORK_METHOD) {
       params = await bridgeOfficialMcpServers(rewriteMcpServers(rewriteModeFields(params)), this.#mcpBridge);
-      await this.#forwardSessionNew(request, params);
+      await this.#forwardSessionCreation(request, params);
       return;
     } else if (
       request.method === SESSION_LOAD_METHOD ||
       request.method === SESSION_RESUME_METHOD
     ) {
-      params = await bridgeOfficialMcpServers(rewriteMcpServers(params), this.#mcpBridge);
+      params = await bridgeOfficialMcpServers(rewriteMcpServers(rewriteModeFields(params)), this.#mcpBridge);
       const sessionId = extractSessionId(params);
       const cwd = extractCwd(params, this.#env);
       if (sessionId && cwd) {
         this.#sessionCwds.set(sessionId, cwd);
       }
     } else if (request.method === SESSION_SET_MODE_METHOD || request.method === SESSION_SET_CONFIG_METHOD) {
-      if (request.method === SESSION_SET_CONFIG_METHOD) {
-        const effort = this.#fixedModelEffort.apply(extractSessionId(params), params);
-        if (effort) {
-          this.#writeClient({ jsonrpc: "2.0", id: request.id, result: effort });
-          return;
-        }
-      }
       params = rewriteModeFields(params);
     } else if (request.method === SESSION_PROMPT_METHOD) {
       await this.#handlePrompt(request, params);
@@ -353,11 +341,11 @@ export class OfficialKernelProxy {
     this.#writeChild({ ...request, jsonrpc: "2.0", params });
   }
 
-  // Early session updates have no request id, so keep only one unbound cwd in flight.
-  async #forwardSessionNew(request: JsonRpcRequest, params: unknown): Promise<void> {
-    const previous = this.#sessionNewTail;
+  // Early session updates have no request id, so keep only one unbound cwd creation in flight.
+  async #forwardSessionCreation(request: JsonRpcRequest, params: unknown): Promise<void> {
+    const previous = this.#sessionCreateTail;
     let release!: () => void;
-    this.#sessionNewTail = new Promise<void>((resolve) => {
+    this.#sessionCreateTail = new Promise<void>((resolve) => {
       release = resolve;
     });
 
@@ -379,11 +367,6 @@ export class OfficialKernelProxy {
     if (sessionId) this.#claims.set(sessionId, claim);
     let responseDelivered = false;
     const turnStartedAt = performance.now();
-    const turnStartedAtWallClock = Date.now();
-    if (sessionId) {
-      this.#kernelEvents.beginTurn(sessionId, turnStartedAtWallClock);
-      this.#terminalStates.beginTurn(sessionId, turnStartedAtWallClock);
-    }
     let terminalStage: "turn_end" | "turn_fail" | "turn_cancel" = "turn_end";
     const firstOutputDone = this.#diagnostics.start("first_kernel_output", { requestId: request.id, sessionId });
     this.#firstOutputs.set(request.id, firstOutputDone);
@@ -392,7 +375,7 @@ export class OfficialKernelProxy {
       try { params = rewriteModeFields(await raceClaim(this.#context.injectPrompt(params), claim)); }
       finally { contextDone(); }
       if (claim.aborted) {
-        this.#releasePromptClaim(sessionId, claim, true);
+        this.#releasePromptClaim(sessionId, claim);
         this.#writeClient({ jsonrpc: "2.0", id: request.id, result: { stopReason: "cancelled" } });
         return;
       }
@@ -403,34 +386,33 @@ export class OfficialKernelProxy {
       const result = await response;
       responseDelivered = true;
       if (isJsonRpcFailure(result)) terminalStage = "turn_fail";
-      else if (isJsonRpcSuccess(result) && isRecord(result.result) && result.result.stopReason === "cancelled") terminalStage = "turn_cancel";
+      else if (isJsonRpcSuccess(result) && isRecord(result.result) && result.result.stopReason === "cancelled") {
+        terminalStage = "turn_cancel";
+      }
     } catch (error) {
       terminalStage = isTurnCancelled(error) ? "turn_cancel" : "turn_fail";
       if (!responseDelivered && isTurnCancelled(error)) {
-        this.#releasePromptClaim(sessionId, claim, true);
+        this.#releasePromptClaim(sessionId, claim);
         this.#writeClient({ jsonrpc: "2.0", id: request.id, result: { stopReason: "cancelled" } });
       } else if (!responseDelivered) throw error;
     } finally {
       if (terminalStage === "turn_end" && claim.aborted) terminalStage = "turn_cancel";
-      this.#releasePromptClaim(sessionId, claim, terminalStage === "turn_cancel");
+      this.#releasePromptClaim(sessionId, claim);
       if (this.#firstOutputs.get(request.id) === firstOutputDone) this.#firstOutputs.delete(request.id);
-      this.#diagnostics.event(terminalStage, { requestId: request.id, sessionId, durationMs: performance.now() - turnStartedAt });
+      this.#diagnostics.event(terminalStage, {
+        requestId: request.id,
+        sessionId,
+        durationMs: performance.now() - turnStartedAt
+      });
     }
   }
 
-  #releasePromptClaim(sessionId: string | undefined, claim: TurnClaim, cancelled: boolean): void {
+  #releasePromptClaim(sessionId: string | undefined, claim: TurnClaim): void {
     // 本地终态回包前同步释放；旧 finally 不能触碰同步续轮的新 claim。
     if (!sessionId || this.#claims.get(sessionId) !== claim) return;
     const timer = this.#cancelTimers.get(sessionId);
     if (timer) clearTimeout(timer);
     this.#cancelTimers.delete(sessionId);
-    if (cancelled) {
-      this.#kernelEvents.cancelTurn(sessionId);
-      this.#terminalStates.cancel(sessionId);
-    } else {
-      this.#kernelEvents.endTurn(sessionId);
-      this.#terminalStates.finishTurn(sessionId);
-    }
     this.#claims.delete(sessionId);
   }
 
@@ -478,12 +460,13 @@ export class OfficialKernelProxy {
       if (params?.update?.sessionUpdate === "available_commands_update") {
         let cwd = sessionId ? this.#sessionCwds.get(sessionId) : undefined;
         if (!cwd) {
-          const pendingSessionNews = Array.from(this.#pending.values()).filter(
+          const pendingCreations = Array.from(this.#pending.values()).filter(
             (pending): pending is PendingClientRequest & { cwd: string } =>
-              pending.method === SESSION_NEW_METHOD && pending.cwd !== undefined
+              (pending.method === SESSION_NEW_METHOD || pending.method === SESSION_FORK_METHOD) &&
+              pending.cwd !== undefined
           );
-          if (pendingSessionNews.length === 1) {
-            cwd = pendingSessionNews[0].cwd;
+          if (pendingCreations.length === 1) {
+            cwd = pendingCreations[0].cwd;
             if (sessionId) {
               this.#sessionCwds.set(sessionId, cwd);
             }
@@ -502,14 +485,17 @@ export class OfficialKernelProxy {
         };
       }
 
-      if (isRecord(message.params) && isRecord(message.params.update) && message.params.update.sessionUpdate === "config_option_update") {
-        const update = this.#fixedModelEffort.present(sessionId, describeOfficialModes(message.params.update));
+      if (
+        isRecord(message.params) &&
+        isRecord(message.params.update) &&
+        message.params.update.sessionUpdate === "config_option_update"
+      ) {
+        const update = describeOfficialModes(message.params.update, this.#modeOptions);
         message = { ...message, params: { ...message.params, update } };
       }
-      const outboundUpdates = this.#systemMessageFolder.transform(message);
-      for (const updateMessage of outboundUpdates) {
-        this.#writeClient(updateMessage);
-      }
+
+      // Pass through session/update without folding so 1.5.28 messageId, usage_update, autoReview, and multimodal blocks stay intact.
+      this.#writeClient(message);
       return;
     }
 
@@ -521,7 +507,9 @@ export class OfficialKernelProxy {
       }
       this.#pending.delete(message.id);
       // Capture cancellation before releasing the claim for the next turn.
-      const promptWasCancelled = pending.method === SESSION_PROMPT_METHOD && pending.sessionId !== undefined &&
+      const promptWasCancelled =
+        pending.method === SESSION_PROMPT_METHOD &&
+        pending.sessionId !== undefined &&
         this.#claims.get(pending.sessionId)?.aborted === true;
       if (pending.method === SESSION_PROMPT_METHOD && pending.sessionId) {
         // 回包前同步释放：客户端可在收到终态的同一调用栈开始下一轮。
@@ -539,12 +527,7 @@ export class OfficialKernelProxy {
       if (pending.method === INITIALIZE_METHOD && isJsonRpcSuccess(message)) {
         this.#context.observeInitialize(message.result);
         outbound = { ...message, result: overlayProductIdentity(message.result, this.#version) };
-      } else if (
-        (pending.method === SESSION_NEW_METHOD ||
-          pending.method === SESSION_LOAD_METHOD ||
-          pending.method === SESSION_RESUME_METHOD) &&
-        isJsonRpcSuccess(message)
-      ) {
+      } else if (SESSION_SETUP_METHODS.has(pending.method) && isJsonRpcSuccess(message)) {
         const sessionId = extractSessionId(message.result) ?? pending.sessionId;
         if (sessionId && pending.cwd) {
           this.#sessionCwds.set(sessionId, pending.cwd);
@@ -555,66 +538,39 @@ export class OfficialKernelProxy {
           if (previousToken) this.#skillMcp.release(previousToken);
           if (setup?.token) this.#skillTokens.set(sessionId, setup.token);
           else this.#skillTokens.delete(sessionId);
-        } else if (setup?.token) this.#skillMcp.release(setup.token);
-      } else if (pending.method === SESSION_CLOSE_METHOD && isJsonRpcSuccess(message) && pending.sessionId &&
-          this.#skillTokens.get(pending.sessionId) === pending.closeToken) {
+        } else if (setup?.token) {
+          this.#skillMcp.release(setup.token);
+        }
+      } else if (
+        pending.method === SESSION_CLOSE_METHOD &&
+        isJsonRpcSuccess(message) &&
+        pending.sessionId &&
+        this.#skillTokens.get(pending.sessionId) === pending.closeToken
+      ) {
         // 只在内核确认关闭后撤销该会话的能力，不能影响同进程的其他会话。
         const sessionId = pending.sessionId;
         const token = this.#skillTokens.get(sessionId);
         if (token) this.#skillMcp.release(token);
         this.#skillTokens.delete(sessionId);
         this.#sessionCwds.delete(sessionId);
-        this.#fixedModelEffort.forget(sessionId);
         this.#context.forgetSession(sessionId);
-        this.#systemMessageFolder.reset(sessionId);
-        this.#kernelEvents.forget(sessionId);
-        this.#terminalStates.forget(sessionId);
-      } else if (
-        pending.method === SESSION_PROMPT_METHOD
-      ) {
-        for (const update of this.#systemMessageFolder.finish(pending.sessionId)) this.#writeClient(update);
+      } else if (pending.method === SESSION_PROMPT_METHOD) {
         const succeeded = isJsonRpcSuccess(message);
         const result = isJsonRpcSuccess(message) ? message.result : undefined;
         const stopReason = isRecord(result) ? result.stopReason : undefined;
         const stopError = typeof stopReason === "string" ? PROMPT_STOP_ERRORS.get(stopReason) : undefined;
-        const cancelledByKernel = stopReason === "cancelled";
-        const signals = pending.sessionId ? this.#kernelEvents.endTurn(pending.sessionId) : undefined;
-        let terminal: KernelTerminalState | undefined;
-        if (pending.sessionId) {
-          if (succeeded && !promptWasCancelled && !cancelledByKernel) {
-            // Read after the response: the compatibility module wrote the fenced
-            // state synchronously before returning this same response.
-            terminal = this.#terminalStates.read(pending.sessionId);
-          } else {
-            this.#terminalStates.cancel(pending.sessionId);
-          }
-        }
         if (promptWasCancelled && succeeded && stopReason === "end_turn") {
-          // Some kernels acknowledge cancellation with end_turn. Match the local
-          // turn outcome before forwarding or applying any terminal state.
           outbound = { ...message, result: { ...(isRecord(result) ? result : {}), stopReason: "cancelled" } };
         } else if (succeeded && stopError !== undefined) {
           outbound = jsonRpcError(message.id, stopError, -32000, { stopReason });
-        } else if (
-          terminal !== undefined &&
-          succeeded &&
-          !promptWasCancelled &&
-          !cancelledByKernel &&
-          isSuccessfulEndTurn(result)
-        ) {
-          outbound = kernelTerminalFailureError(message.id, terminal, signals?.lastHttpStatus);
-        } else if (
-          succeeded &&
-          shouldRejectBlankTurn(result, pending.sawVisibleOutput)
-        ) {
+        } else if (succeeded && shouldRejectBlankTurn(result, pending.sawVisibleOutput)) {
           outbound = blankTurnError(message.id);
         }
-        if (pending.sessionId) this.#terminalStates.finishTurn(pending.sessionId);
       }
-      if (isJsonRpcSuccess(outbound) && [SESSION_NEW_METHOD, SESSION_LOAD_METHOD, SESSION_RESUME_METHOD, SESSION_SET_CONFIG_METHOD].includes(pending.method)) {
+      if (isJsonRpcSuccess(outbound) && SESSION_PRESENTATION_METHODS.has(pending.method)) {
         outbound = {
           ...outbound,
-          result: this.#fixedModelEffort.present(extractSessionId(outbound.result) ?? pending.sessionId, describeOfficialModes(outbound.result))
+          result: describeOfficialModes(outbound.result, this.#modeOptions)
         };
       }
       this.#writeClient(outbound);
@@ -624,74 +580,4 @@ export class OfficialKernelProxy {
 
     this.#writeClient(message);
   }
-}
-
-function kernelBackendNoticeText(httpStatus: number): string {
-  return httpStatus > 0
-    ? `The official kernel reported HTTP ${httpStatus}; the turn is still active.`
-    : "The official kernel reported a backend error; the turn is still active.";
-}
-
-function kernelNoticeMessage(notice: KernelNotice, sequence: number): JsonRpcMessage {
-  if (notice.kind === "model_retry_scheduled") {
-    return systemNoticeMessage(
-      notice.sessionId,
-      "The official kernel scheduled a model retry; the turn is still active.",
-      {
-        v: 1,
-        event: "model_retry_scheduled",
-        ...(notice.delayMs === undefined ? {} : { delayMs: notice.delayMs })
-      },
-      sequence
-    );
-  }
-  return backendNoticeMessage(notice, sequence);
-}
-
-function backendNoticeMessage(notice: KernelBackendNotice, sequence: number): JsonRpcMessage {
-  return systemNoticeMessage(
-    notice.sessionId,
-    kernelBackendNoticeText(notice.httpStatus),
-    { v: 1, event: "backend_http_error", httpStatus: notice.httpStatus },
-    sequence
-  );
-}
-
-function systemNoticeMessage(
-  sessionId: string,
-  text: string,
-  kernelEvent: Record<string, unknown>,
-  sequence: number
-): JsonRpcMessage {
-  return {
-    jsonrpc: "2.0",
-    method: "session/update",
-    params: {
-      sessionId,
-      update: {
-        sessionUpdate: "agent_message_chunk",
-        messageId: `paseo-kernel-event:${sequence}`,
-        content: { type: "text", text },
-        _meta: {
-          "paseo.dev/messageKind": "system",
-          "paseo.dev/kernelEvent": kernelEvent
-        }
-      }
-    }
-  } as JsonRpcMessage;
-}
-
-function kernelTerminalFailureError(
-  id: JsonRpcId,
-  state: KernelTerminalState,
-  lastHttpStatus?: number
-): JsonRpcMessage {
-  return jsonRpcError(id, "official kernel ended the turn with a terminal failure", -32000, {
-    "paseo.dev/kernelEvent": {
-      v: 1,
-      event: "turn_failed",
-      errorClass: state.errorClass,
-      ...(lastHttpStatus === undefined ? {} : { lastHttpStatus })
-    }
-  });
 }

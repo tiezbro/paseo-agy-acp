@@ -1,10 +1,33 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
+import { expandGeminiHomePath, validateAppDataDirName } from "./isolation.js";
 import { isRecord } from "./json-rpc.js";
 
-const OFFICIAL_SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const SUBAGENT_TOOL = "start_subagent";
+export const PROVIDER_CONFIG_FILENAME = "paseo-agy-acp.json";
+
+const ALLOWED_KEYS = new Set([
+  "appDataDir",
+  "sandbox",
+  "dangerouslySkipPermissions",
+  "disableTelemetry",
+  "addDirs",
+  "agent",
+  "eagerMcpServers",
+  "forceAllToolsEager",
+  "nativeSystemContext"
+]);
+
+export interface ProviderProtocolConfig {
+  readonly appDataDir?: string;
+  readonly sandbox?: boolean;
+  readonly dangerouslySkipPermissions?: boolean;
+  readonly disableTelemetry?: boolean;
+  readonly addDirs?: readonly string[];
+  readonly agent?: string;
+  readonly eagerMcpServers?: readonly string[];
+  readonly forceAllToolsEager?: boolean;
+  readonly nativeSystemContext?: boolean;
+}
 
 async function readOptionalJson(file: string, description: string): Promise<unknown> {
   try {
@@ -15,76 +38,124 @@ async function readOptionalJson(file: string, description: string): Promise<unkn
   }
 }
 
-/** A configured provider opts in via its own GEMINI_HOME; never read the shared default. */
-export async function readProtocolConfig(
+function validateStringList(value: unknown, field: string, file: string): readonly string[] {
+  if (!Array.isArray(value) || value.some(item => typeof item !== "string" || item.trim().length === 0)) {
+    throw new Error(`Invalid ACP provider config at ${file}: ${field} must be an array of non-empty strings`);
+  }
+  return Object.freeze([...new Set(value.map(item => item.trim()))]);
+}
+
+function resolveConfigFilePath(
   env: NodeJS.ProcessEnv,
-  kernelDirectory: string
-): Promise<{ subagentFilterDirectory?: string }> {
-  let geminiHome = env.GEMINI_HOME;
-  if (!geminiHome) return {};
-  const homePrefix = process.platform === "win32" ? /^~(?:[\\/]|$)/ : /^~(?:\/|$)/;
-  if (homePrefix.test(geminiHome)) {
-    const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
-    geminiHome = path.join(home, geminiHome.slice(1));
-  } else if (geminiHome.startsWith("~")) {
-    // Named-user expansion is kernel/platform specific; use an absolute path for that provider.
-    return {};
-  }
-  const directory = path.resolve(kernelDirectory, geminiHome, "antigravity-acp");
-  const file = path.join(directory, "config.json");
-  const config = await readOptionalJson(file, "ACP protocol config");
-  if (config === undefined) return {};
-  if (!isRecord(config) || Object.keys(config).some(key => key !== "disableSubagents") ||
-      ("disableSubagents" in config && typeof config.disableSubagents !== "boolean")) {
-    throw new Error(`Invalid ACP protocol config at ${file}: expected an object with optional boolean disableSubagents`);
-  }
-  return config.disableSubagents === true ? { subagentFilterDirectory: directory } : {};
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
+  const explicit = env.PASEO_AGY_ACP_CONFIG?.trim();
+  if (explicit) return expandGeminiHomePath(explicit, env, platform);
+  const geminiHome = env.GEMINI_HOME?.trim();
+  if (!geminiHome) return undefined;
+  return path.join(expandGeminiHomePath(geminiHome, env, platform), PROVIDER_CONFIG_FILENAME);
 }
 
-function toolNames(value: unknown): string[] | undefined {
-  if (typeof value === "string") return value.split(",").map(name => name.trim()).filter(Boolean);
-  if (Array.isArray(value)) return value.filter((name): name is string => typeof name === "string").map(name => name.trim());
-  return undefined;
+/**
+ * Reads per-provider protocol & runtime settings from `<GEMINI_HOME>/paseo-agy-acp.json`
+ * (or explicit `PASEO_AGY_ACP_CONFIG`). Never silently reads the shared `~/.gemini` default.
+ */
+export async function readProtocolConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): Promise<ProviderProtocolConfig> {
+  const file = resolveConfigFilePath(env, platform);
+  if (!file) return Object.freeze({});
+  const raw = await readOptionalJson(file, "ACP provider config");
+  if (raw === undefined) return Object.freeze({});
+  if (!isRecord(raw)) {
+    throw new Error(`Invalid ACP provider config at ${file}: expected a JSON object`);
+  }
+  if ("disableSubagents" in raw) {
+    throw new Error(
+      `Unsupported legacy field "disableSubagents" in ${file}: antigravity-cli 1.5.29 ACP _meta no longer supports per-tool disabledTools; remove disableSubagents or configure a custom --agent profile.`
+    );
+  }
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_KEYS.has(key)) {
+      throw new Error(`Invalid ACP provider config at ${file}: unknown key "${key}"`);
+    }
+  }
+
+  const parsed: {
+    appDataDir?: string;
+    sandbox?: boolean;
+    dangerouslySkipPermissions?: boolean;
+    disableTelemetry?: boolean;
+    addDirs?: readonly string[];
+    agent?: string;
+    eagerMcpServers?: readonly string[];
+    forceAllToolsEager?: boolean;
+    nativeSystemContext?: boolean;
+  } = {};
+
+  if ("appDataDir" in raw) {
+    if (typeof raw.appDataDir !== "string") {
+      throw new Error(`Invalid ACP provider config at ${file}: appDataDir must be a string`);
+    }
+    parsed.appDataDir = validateAppDataDirName(raw.appDataDir);
+  }
+  for (const key of [
+    "sandbox",
+    "dangerouslySkipPermissions",
+    "disableTelemetry",
+    "forceAllToolsEager",
+    "nativeSystemContext"
+  ] as const) {
+    if (key in raw) {
+      if (typeof raw[key] !== "boolean") {
+        throw new Error(`Invalid ACP provider config at ${file}: ${key} must be a boolean`);
+      }
+      parsed[key] = raw[key];
+    }
+  }
+  if ("agent" in raw) {
+    if (typeof raw.agent !== "string" || raw.agent.trim().length === 0) {
+      throw new Error(`Invalid ACP provider config at ${file}: agent must be a non-empty string`);
+    }
+    parsed.agent = raw.agent.trim();
+  }
+  if ("addDirs" in raw) {
+    parsed.addDirs = validateStringList(raw.addDirs, "addDirs", file);
+  }
+  if ("eagerMcpServers" in raw) {
+    parsed.eagerMcpServers = validateStringList(raw.eagerMcpServers, "eagerMcpServers", file);
+  }
+  return Object.freeze(parsed);
 }
 
-export async function disableSubagents(params: unknown, directory: string, restoring: boolean): Promise<unknown> {
+/**
+ * Merges eager MCP server declarations into `_meta.antigravity` so antigravity-cli 1.5.26+
+ * does not hide lightweight adapter-provided MCP tools (like `paseo_skills`) behind lazy loading.
+ */
+export function applyEagerMcpMeta(
+  params: unknown,
+  eagerServers: readonly string[],
+  forceAllToolsEager = false
+): unknown {
   if (!isRecord(params)) return params;
+  if (eagerServers.length === 0 && !forceAllToolsEager) return params;
+
   const meta = isRecord(params._meta) ? params._meta : {};
   const antigravity = isRecord(meta.antigravity) ? meta.antigravity : {};
-  const legacy = isRecord(meta.agy) ? meta.agy : {};
-  const enabled = toolNames("enabledTools" in antigravity ? antigravity.enabledTools : legacy.enabledTools);
-  let disabled = toolNames("disabledTools" in antigravity ? antigravity.disabledTools : legacy.disabledTools);
-  let savedEnabled: string[] | undefined;
-  if (restoring) {
-    const { sessionId } = params;
-    if (typeof sessionId !== "string" || !OFFICIAL_SESSION_ID.test(sessionId)) {
-      throw new Error("Cannot apply disableSubagents: expected an official Antigravity session ID");
-    }
-    // On restore the kernel replaces the entire saved filter if either client list is present.
-    if (enabled === undefined && disabled === undefined) {
-      const file = path.join(directory, "conversations", `${sessionId}.meta`);
-      const saved = await readOptionalJson(file, "saved tool filter");
-      if (saved !== undefined && (!isRecord(saved) || ("tool_filter" in saved && !isRecord(saved.tool_filter)))) {
-        throw new Error(`Invalid saved tool filter at ${file}`);
-      }
-      if (isRecord(saved) && isRecord(saved.tool_filter)) {
-        savedEnabled = toolNames(saved.tool_filter.enabledTools);
-        disabled = toolNames(saved.tool_filter.disabledTools);
-        if (("enabledTools" in saved.tool_filter && savedEnabled === undefined) ||
-            ("disabledTools" in saved.tool_filter && disabled === undefined)) {
-          throw new Error(`Invalid saved tool filter at ${file}`);
-        }
-      }
-    }
-  }
+  const existing = Array.isArray(antigravity.eagerMcpServers)
+    ? antigravity.eagerMcpServers.filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+    : [];
+  const merged = [...new Set([...existing, ...eagerServers.filter(name => name.trim().length > 0)])];
+
   return {
     ...params,
     _meta: {
       ...meta,
       antigravity: {
         ...antigravity,
-        ...(savedEnabled === undefined ? {} : { enabledTools: savedEnabled }),
-        disabledTools: [...new Set([...(disabled ?? []), SUBAGENT_TOOL])]
+        ...(merged.length > 0 ? { eagerMcpServers: merged } : {}),
+        ...(forceAllToolsEager ? { forceAllToolsEager: true } : {})
       }
     }
   };

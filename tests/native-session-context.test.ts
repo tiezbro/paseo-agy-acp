@@ -43,4 +43,28 @@ describe("官方原生 system append 协商", () => {
     context.forgetSession("native");
     expect(JSON.stringify(await context.injectPrompt(prompt))).toContain("会话后修改");
   });
+
+  it("v3.0.0 默认在内核支持时开启原生 append，并支持 nativeOverride=false 显式退回", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "native-context-default-"));
+    homes.push(home);
+    await mkdir(path.join(home, "agents"));
+    await writeFile(
+      path.join(home, "agents", "agent.json"),
+      JSON.stringify({ persistence: { metadata: { daemonAppendSystemPrompt: "默认原生上下文" } } }),
+      "utf8"
+    );
+    const defaultCtx = new PaseoSessionContext({ PASEO_HOME: home, PASEO_AGENT_ID: "agent" });
+    defaultCtx.observeInitialize(capability);
+    expect(await defaultCtx.prepareSession({ cwd: "/project" })).toEqual({
+      native: true,
+      params: { cwd: "/project", _meta: { antigravity: { systemPrompt: { append: "默认原生上下文" } } } }
+    });
+
+    const optOutCtx = new PaseoSessionContext({ PASEO_HOME: home, PASEO_AGENT_ID: "agent" }, false);
+    optOutCtx.observeInitialize(capability);
+    expect(await optOutCtx.prepareSession({ cwd: "/project" })).toEqual({
+      native: false,
+      params: { cwd: "/project" }
+    });
+  });
 });

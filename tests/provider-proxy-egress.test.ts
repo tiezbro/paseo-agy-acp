@@ -67,12 +67,13 @@ import { createInterface } from "node:readline";
 const curl = (url, ...options) =>
   execFileSync("curl", ["-q", "-s", "--max-time", "3", "--proxy-cacert", process.env.CURL_CA_BUNDLE,
     ...options, url], { encoding: "utf8" }).trim();
+if (process.argv.includes("--login")) {
+  curl(process.env.TEST_ECHO + "/login/" + process.env.GEMINI_HOME.split("/").pop(), "--fail");
+  process.exit(0);
+}
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
   let result = { protocolVersion: 1 };
-  if (method === "authenticate") {
-    curl(process.env.TEST_ECHO + "/login/" + process.env.GEMINI_HOME.split("/").pop(), "--fail");
-  }
   if (method === "session/new") {
     const mcp = params.mcpServers.find(server => server.name === "paseo_skills");
     const localStatus = curl(mcp.url, "-o", "/dev/null", "-w", "%{http_code}");

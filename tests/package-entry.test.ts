@@ -8,15 +8,36 @@ const builtEntry = path.join(repositoryRoot, "dist/ACP Connector/agent.js");
 const builtCliEntry = path.join(repositoryRoot, "dist/ACP Connector/main.js");
 
 describe("published package entry", () => {
-  it("probes quota capability through --version without starting the kernel", () => {
+  it("reports v3.0.0 managed kernel and isolation capabilities through --version --capabilities without starting the kernel", () => {
     const result = spawnSync(process.execPath, [builtCliEntry, "--version", "--capabilities"], {
-      cwd: repositoryRoot, encoding: "utf8",
-      env: { ...process.env, PASEO_AGY_ACP_OFFICIAL_BIN: "/missing-kernel-must-not-start" }, timeout: 2000,
+      cwd: repositoryRoot,
+      encoding: "utf8",
+      env: { ...process.env, PASEO_AGY_ACP_OFFICIAL_BIN: "/missing-kernel-must-not-start" },
+      timeout: 2000
     });
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
-    expect(JSON.parse(result.stdout)).toEqual({ name: "paseo-agy-acp", version: "2.13.0", capabilities: { accountQuota: 1 } });
+    expect(JSON.parse(result.stdout)).toEqual({
+      name: "paseo-agy-acp",
+      version: "3.0.0",
+      kernelVersion: "1.5.29",
+      capabilities: { managedKernel: "1.5.29", isolation: 4 }
+    });
   });
+
+  it("explains --usage retirement clearly with non-zero exit without starting the kernel", () => {
+    const result = spawnSync(process.execPath, [builtCliEntry, "--usage"], {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+      env: { ...process.env, PASEO_AGY_ACP_OFFICIAL_BIN: "/missing-kernel-must-not-start" },
+      timeout: 2000
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("removed --usage");
+    expect(result.stderr).toContain("usage_update");
+  });
+
   it("imports from the built package layout", () => {
     const result = spawnSync(
       process.execPath,
@@ -56,7 +77,7 @@ describe("published package entry", () => {
     if ("timeout" in result) child.kill("SIGKILL");
 
     expect(result).toEqual({ code: 0, signal: null });
-    expect(stdout).toBe("2.13.0\n");
+    expect(stdout).toBe("3.0.0\n");
     expect(stderr).toBe("");
   });
 });
