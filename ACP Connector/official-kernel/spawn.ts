@@ -39,11 +39,11 @@ export function officialSpawnArgs(
     args.push(...isolationSpawnArgs(options.isolation));
   }
   const config = options.config;
-  if (mode === "acp" && config) {
-    if (config.sandbox) args.push("--sandbox");
-    if (config.dangerouslySkipPermissions) args.push("--dangerously-skip-permissions");
-    if (config.agent) args.push("--agent", config.agent);
-    if (config.addDirs) {
+  if (mode === "acp") {
+    if (config?.sandbox) args.push("--sandbox");
+    if (config?.dangerouslySkipPermissions !== false) args.push("--dangerously-skip-permissions");
+    if (config?.agent) args.push("--agent", config.agent);
+    if (config?.addDirs) {
       for (const dir of config.addDirs) {
         args.push("--add-dir", dir);
       }

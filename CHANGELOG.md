@@ -15,13 +15,13 @@ All notable changes to `paseo-agy-acp` are recorded here.
 
 - **Mandatory 4-Layer Multi-Account Isolation (`isolation.ts`):**
   - Layer 1: Always translates `GEMINI_HOME` to `--gemini-dir <abs>`, enforces validated relative `--app-data-dir <name>` (default `"antigravity-cli"`), and passes `--disable-telemetry` by default.
-  - Layer 2: Pre-creates isolated directories with `0700` permissions on POSIX without copying host state so each account mints an independent `installation_id`.
+  - Layer 2: Pre-creates isolated directories with `0700` permissions on POSIX without copying host state so each account mints an independent `installation_id`, and proactively tightens existing `mcp_config.json` to `0600` on startup.
   - Layer 3: Strips Linux desktop keyring env vars (`DBUS_SESSION_BUS_ADDRESS`, `GNOME_KEYRING_CONTROL`, `GNOME_KEYRING_PID`, `KWALLET_FOLDER`) from kernel and `--login` processes so OAuth credentials stay strictly under `<GEMINI_HOME>/<appDataDir>/antigravity-oauth-token`.
   - Layer 4: Retains per-provider `PASEO_AGY_ACP_PROXY_URL` (`HTTP_PROXY`/`HTTPS_PROXY` + loopback `NO_PROXY`) and `--check-egress`.
-- **`--doctor` Isolation & Integrity Audit:** Extended `--doctor` and `--prepare-kernel` output to report `kernelVersion: "1.5.29"`, `checksumVerified`, and `isolation` health (verifying isolated directory setup, `installation_id` presence, and `0600` permissions on `mcp_config.json`).
-- **Declarative Per-Provider Config (`<GEMINI_HOME>/paseo-agy-acp.json` / `PASEO_AGY_ACP_CONFIG`):** Added strict schema support for `appDataDir`, `sandbox`, `dangerouslySkipPermissions`, `disableTelemetry`, `addDirs`, `agent`, `eagerMcpServers`, `forceAllToolsEager`, and `nativeSystemContext`.
+- **`--doctor` Isolation & Integrity Audit:** Extended `--doctor` and `--prepare-kernel` output to report `kernelVersion: "1.5.29"`, `checksumVerified`, and `isolation` health (verifying isolated directory setup, `installation_id` presence, and `0600` permissions on non-empty `mcp_config.json`).
+- **Declarative Per-Provider Config (`<GEMINI_HOME>/paseo-agy-acp.json` / `PASEO_AGY_ACP_CONFIG`):** Added strict schema support for `dangerouslySkipPermissions` (default **`true`** out of the box; set `false` per provider to require interactive prompts), `appDataDir`, `sandbox`, `disableTelemetry`, `addDirs`, `agent`, `eagerMcpServers`, `forceAllToolsEager`, and `nativeSystemContext`.
 - **Native `1.5.29` ACP Features:**
-  - Native permission modes (`default`, `accept-edits`, `plan`, `auto`) preserving `_meta.autoReview`, with legacy `auto_edit`/`yolo` normalization.
+  - Native permission modes (`default`, `accept-edits`, `plan`, `auto`) preserving `_meta.autoReview`, with legacy `auto_edit`/`yolo` normalization and default `--dangerously-skip-permissions` unattended handling.
   - Full `session/fork` lifecycle support with parent `cwd` fallback and independent per-fork `paseo_skills` tokens.
   - Native `_meta.antigravity.systemPrompt.append` enabled by default when advertised by the kernel (opt-out via `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT=0` or `nativeSystemContext: false`).
   - Eager `paseo_skills` loading via `_meta.antigravity.eagerMcpServers` and `_meta: { "antigravity/alwaysLoad": true }` on `list_skills` / `read_skill`.

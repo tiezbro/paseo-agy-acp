@@ -57,7 +57,7 @@ describe("official capability transport parity", () => {
           configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: "default",
             options: modes.map(({ id, ...rest }) => ({ ...rest, value: id })) }] };
         h.reply({ jsonrpc: "2.0", id: 11, result });
-        const policies = [false, false, false, false, undefined];
+        const policies = [true, true, true, true, undefined];
         const expectedModes = modes.map((mode, index) => ({ ...mode, _meta: { ...mode._meta,
           ...(policies[index] === undefined ? {} : { "paseo.dev/unattended": policies[index] }) } }));
         expect(h.toClient).toContainEqual({ jsonrpc: "2.0", id: 11, result: { ...result,

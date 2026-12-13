@@ -173,12 +173,31 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       path.join(home, ".gemini"),
       "--app-data-dir",
       "antigravity-cli",
-      "--disable-telemetry"
+      "--disable-telemetry",
+      "--dangerously-skip-permissions"
     ]);
     expect(defaultReply.forwarded.params._meta).toEqual({
       antigravity: { eagerMcpServers: ["paseo_skills"] }
     });
     expect(defaultReply.response.result.modes.availableModes).toEqual([
+      { id: "default", name: "Default", _meta: { "paseo.dev/unattended": true } },
+      { id: "auto", name: "Auto", _meta: { autoReview: true, "paseo.dev/unattended": true } }
+    ]);
+
+    const strict = await configure("Antigravity Strict", JSON.stringify({
+      dangerouslySkipPermissions: false
+    }));
+    const strictReply = await request(strict.base, "session/new");
+    expect(strictReply.spawn.argv).toEqual([
+      "acp",
+      "--process-per-session",
+      "--gemini-dir",
+      strict.base,
+      "--app-data-dir",
+      "antigravity-cli",
+      "--disable-telemetry"
+    ]);
+    expect(strictReply.response.result.modes.availableModes).toEqual([
       { id: "default", name: "Default", _meta: { "paseo.dev/unattended": false } },
       { id: "auto", name: "Auto", _meta: { autoReview: true, "paseo.dev/unattended": false } }
     ]);

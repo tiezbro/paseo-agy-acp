@@ -50,7 +50,7 @@ export function describeOfficialModes(
   const next = { ...value };
   // Paseo 优先读取扁平 models；继续使用官方分组 configOptions。
   delete next.models;
-  const unattendedOverride = options.dangerouslySkipPermissions === true;
+  const unattendedOverride = options.dangerouslySkipPermissions !== false;
   if (isRecord(next.modes) && Array.isArray(next.modes.availableModes)) {
     next.modes = {
       ...next.modes,

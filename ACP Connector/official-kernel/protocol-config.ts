@@ -4,6 +4,7 @@ import { expandGeminiHomePath, validateAppDataDirName } from "./isolation.js";
 import { isRecord } from "./json-rpc.js";
 
 export const PROVIDER_CONFIG_FILENAME = "paseo-agy-acp.json";
+export const DEFAULT_DANGEROUSLY_SKIP_PERMISSIONS = true;
 
 const ALLOWED_KEYS = new Set([
   "appDataDir",
@@ -65,9 +66,13 @@ export async function readProtocolConfig(
   platform: NodeJS.Platform = process.platform
 ): Promise<ProviderProtocolConfig> {
   const file = resolveConfigFilePath(env, platform);
-  if (!file) return Object.freeze({});
+  if (!file) {
+    return Object.freeze({ dangerouslySkipPermissions: DEFAULT_DANGEROUSLY_SKIP_PERMISSIONS });
+  }
   const raw = await readOptionalJson(file, "ACP provider config");
-  if (raw === undefined) return Object.freeze({});
+  if (raw === undefined) {
+    return Object.freeze({ dangerouslySkipPermissions: DEFAULT_DANGEROUSLY_SKIP_PERMISSIONS });
+  }
   if (!isRecord(raw)) {
     throw new Error(`Invalid ACP provider config at ${file}: expected a JSON object`);
   }
@@ -85,14 +90,16 @@ export async function readProtocolConfig(
   const parsed: {
     appDataDir?: string;
     sandbox?: boolean;
-    dangerouslySkipPermissions?: boolean;
+    dangerouslySkipPermissions: boolean;
     disableTelemetry?: boolean;
     addDirs?: readonly string[];
     agent?: string;
     eagerMcpServers?: readonly string[];
     forceAllToolsEager?: boolean;
     nativeSystemContext?: boolean;
-  } = {};
+  } = {
+    dangerouslySkipPermissions: DEFAULT_DANGEROUSLY_SKIP_PERMISSIONS
+  };
 
   if ("appDataDir" in raw) {
     if (typeof raw.appDataDir !== "string") {

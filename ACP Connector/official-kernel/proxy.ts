@@ -112,7 +112,7 @@ export class OfficialKernelProxy {
     this.#env = options.env ?? process.env;
     this.#config = options.config ?? {};
     this.#modeOptions = {
-      dangerouslySkipPermissions: this.#config.dangerouslySkipPermissions === true
+      dangerouslySkipPermissions: this.#config.dangerouslySkipPermissions !== false
     };
     this.#context = new PaseoSessionContext(this.#env, this.#config.nativeSystemContext);
     this.#skillMcp = new SessionSkillMcpServer(this.#env);

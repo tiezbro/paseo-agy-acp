@@ -74,7 +74,17 @@ describe("official kernel selection", () => {
   });
 
   it("builds 1.5.29 antigravity-cli spawn args, isolation flags, and 6-platform Registry download manifest", () => {
-    expect(officialSpawnArgs("/tmp/antigravity")).toEqual(["acp", "--process-per-session"]);
+    expect(officialSpawnArgs("/tmp/antigravity")).toEqual([
+      "acp",
+      "--process-per-session",
+      "--dangerously-skip-permissions"
+    ]);
+    expect(
+      officialSpawnArgs("/tmp/antigravity", {
+        mode: "acp",
+        config: { dangerouslySkipPermissions: false }
+      })
+    ).toEqual(["acp", "--process-per-session"]);
     expect(officialSpawnArgs("/tmp/antigravity", { mode: "login" })).toEqual(["acp", "--login"]);
     expect(
       officialSpawnArgs("/tmp/antigravity", {
