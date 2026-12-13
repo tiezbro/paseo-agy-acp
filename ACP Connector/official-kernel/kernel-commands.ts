@@ -12,10 +12,26 @@ import {
 } from "./ensure-managed-kernel.js";
 import {
   inspectIsolationHealth,
+  prepareIsolatedDirectory,
   resolveIsolationProfile,
   type IsolationHealthReport
 } from "./isolation.js";
-import { readProtocolConfig, type ProviderProtocolConfig } from "./protocol-config.js";
+import {
+  ensureDefaultProviderConfig,
+  readProtocolConfig,
+  resolveConfigFilePath,
+  type ProviderProtocolConfig
+} from "./protocol-config.js";
+
+export interface KernelConfigSummary {
+  readonly path: string;
+  readonly exists: boolean;
+  readonly dangerouslySkipPermissions: boolean;
+  readonly sandbox: boolean;
+  readonly disableTelemetry: boolean;
+  readonly nativeSystemContext: boolean;
+  readonly appDataDir: string;
+}
 
 export interface KernelDoctorReport {
   readonly adapterVersion: string;
@@ -29,13 +45,15 @@ export interface KernelDoctorReport {
     readonly executable: boolean;
     readonly checksumVerified?: boolean;
   };
+  readonly config: KernelConfigSummary;
   readonly isolation: IsolationHealthReport;
   readonly authentication: "not_checked";
   readonly daemon: "not_checked";
+  readonly migrationHint?: string;
   readonly issues: readonly string[];
 }
 
-/** 只读检查本地执行文件、安装收据与四重隔离状态，不下载、不启动内核、不读取账号凭据。 */
+/** 只读检查本地执行文件、配置摘要、安装收据与四重隔离状态，不下载、不启动内核、不读取账号凭据。 */
 export async function inspectOfficialKernel(
   environment: NodeJS.ProcessEnv,
   version: string
@@ -46,7 +64,16 @@ export async function inspectOfficialKernel(
   const issues: string[] = [];
 
   let config: ProviderProtocolConfig = {};
+  let configPath = path.join(path.resolve(path.join(home, ".gemini")), "paseo-agy-acp.json");
+  let configExists = false;
   try {
+    configPath = resolveConfigFilePath(environment);
+    try {
+      const configStat = await stat(configPath);
+      configExists = configStat.isFile();
+    } catch {
+      configExists = false;
+    }
     config = await readProtocolConfig(environment);
   } catch (error) {
     issues.push(error instanceof Error ? error.message : "无法读取 ACP provider 配置。");
@@ -99,6 +126,10 @@ export async function inspectOfficialKernel(
     issues.push("未找到当前平台的内核执行路径。");
   }
 
+  const migrationHint = isolation.legacyTokenDetected
+    ? "检测到旧版 v2 凭据（antigravity-acp/acp_token.json），请运行 paseo-agy-acp --login 完成 1.5.29 账号登录迁移。"
+    : undefined;
+
   return {
     adapterVersion: version,
     kernelVersion: OFFICIAL_KERNEL_VERSION,
@@ -111,18 +142,35 @@ export async function inspectOfficialKernel(
       executable,
       ...(checksumVerified === undefined ? {} : { checksumVerified })
     },
+    config: {
+      path: configPath,
+      exists: configExists,
+      dangerouslySkipPermissions: config.dangerouslySkipPermissions !== false,
+      sandbox: config.sandbox === true,
+      disableTelemetry: isolationProfile.disableTelemetry,
+      nativeSystemContext: config.nativeSystemContext !== false,
+      appDataDir: isolationProfile.appDataDir
+    },
     isolation,
     authentication: "not_checked",
     daemon: "not_checked",
+    ...(migrationHint ? { migrationHint } : {}),
     issues
   };
 }
 
-/** 显式安装入口与普通 ACP 启动共用同一套 SHA-256 校验与收据验证。 */
+/** 显式安装入口：初始化默认配置与目录、下载校验托管内核，并执行完整审计。 */
 export async function prepareOfficialKernel(
   environment: NodeJS.ProcessEnv,
   version: string
 ): Promise<KernelDoctorReport> {
+  const config = await readProtocolConfig(environment);
+  const isolation = resolveIsolationProfile(environment, {
+    appDataDir: config.appDataDir,
+    disableTelemetry: config.disableTelemetry
+  });
+  await prepareIsolatedDirectory(isolation);
+  await ensureDefaultProviderConfig(environment);
   const binary = await ensureManagedOfficialKernel(environment);
   const report = await inspectOfficialKernel(environment, version);
   if (!report.ready) throw new Error(report.issues.join("\n") || `内核未就绪：${binary}`);

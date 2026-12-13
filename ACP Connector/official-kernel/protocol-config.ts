@@ -1,10 +1,31 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
-import { expandGeminiHomePath, validateAppDataDirName } from "./isolation.js";
+import { DEFAULT_APP_DATA_DIR, expandGeminiHomePath, validateAppDataDirName } from "./isolation.js";
 import { isRecord } from "./json-rpc.js";
 
 export const PROVIDER_CONFIG_FILENAME = "paseo-agy-acp.json";
 export const DEFAULT_DANGEROUSLY_SKIP_PERMISSIONS = true;
+
+export const DEFAULT_PROVIDER_CONFIG: Readonly<{
+  dangerouslySkipPermissions: boolean;
+  appDataDir: string;
+  disableTelemetry: boolean;
+  sandbox: boolean;
+  addDirs: readonly string[];
+  eagerMcpServers: readonly string[];
+  forceAllToolsEager: boolean;
+  nativeSystemContext: boolean;
+}> = Object.freeze({
+  dangerouslySkipPermissions: DEFAULT_DANGEROUSLY_SKIP_PERMISSIONS,
+  appDataDir: DEFAULT_APP_DATA_DIR,
+  disableTelemetry: true,
+  sandbox: false,
+  addDirs: Object.freeze([]),
+  eagerMcpServers: Object.freeze([]),
+  forceAllToolsEager: false,
+  nativeSystemContext: true
+});
 
 const ALLOWED_KEYS = new Set([
   "appDataDir",
@@ -46,29 +67,55 @@ function validateStringList(value: unknown, field: string, file: string): readon
   return Object.freeze([...new Set(value.map(item => item.trim()))]);
 }
 
-function resolveConfigFilePath(
-  env: NodeJS.ProcessEnv,
+export function resolveConfigFilePath(
+  env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
-): string | undefined {
+): string {
   const explicit = env.PASEO_AGY_ACP_CONFIG?.trim();
   if (explicit) return expandGeminiHomePath(explicit, env, platform);
   const geminiHome = env.GEMINI_HOME?.trim();
-  if (!geminiHome) return undefined;
-  return path.join(expandGeminiHomePath(geminiHome, env, platform), PROVIDER_CONFIG_FILENAME);
+  if (geminiHome) {
+    return path.join(expandGeminiHomePath(geminiHome, env, platform), PROVIDER_CONFIG_FILENAME);
+  }
+  const home = (platform === "win32" ? env.USERPROFILE : env.HOME)?.trim() || homedir();
+  return path.join(path.resolve(path.join(home, ".gemini")), PROVIDER_CONFIG_FILENAME);
+}
+
+/**
+ * Atomically writes the default `paseo-agy-acp.json` template (`0600` on POSIX)
+ * when no config file exists yet and `PASEO_AGY_ACP_CONFIG` is not explicitly set.
+ * Never overwrites an existing file.
+ */
+export async function ensureDefaultProviderConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): Promise<boolean> {
+  if (env.PASEO_AGY_ACP_CONFIG?.trim()) return false;
+  const file = resolveConfigFilePath(env, platform);
+  await mkdir(path.dirname(file), { recursive: true, mode: platform === "win32" ? undefined : 0o700 });
+  try {
+    await writeFile(file, `${JSON.stringify(DEFAULT_PROVIDER_CONFIG, null, 2)}\n`, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: platform === "win32" ? undefined : 0o600
+    });
+    return true;
+  } catch (error) {
+    if (isRecord(error) && error.code === "EEXIST") return false;
+    throw error;
+  }
 }
 
 /**
  * Reads per-provider protocol & runtime settings from `<GEMINI_HOME>/paseo-agy-acp.json`
- * (or explicit `PASEO_AGY_ACP_CONFIG`). Never silently reads the shared `~/.gemini` default.
+ * (defaulting `<GEMINI_HOME>` to `~/.gemini`, or explicit `PASEO_AGY_ACP_CONFIG`).
+ * Strictly read-only; never creates or modifies files.
  */
 export async function readProtocolConfig(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
 ): Promise<ProviderProtocolConfig> {
   const file = resolveConfigFilePath(env, platform);
-  if (!file) {
-    return Object.freeze({ dangerouslySkipPermissions: DEFAULT_DANGEROUSLY_SKIP_PERMISSIONS });
-  }
   const raw = await readOptionalJson(file, "ACP provider config");
   if (raw === undefined) {
     return Object.freeze({ dangerouslySkipPermissions: DEFAULT_DANGEROUSLY_SKIP_PERMISSIONS });

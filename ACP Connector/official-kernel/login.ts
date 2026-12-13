@@ -8,7 +8,7 @@ import {
   prepareIsolatedDirectory,
   resolveIsolationProfile
 } from "./isolation.js";
-import { readProtocolConfig } from "./protocol-config.js";
+import { ensureDefaultProviderConfig, readProtocolConfig } from "./protocol-config.js";
 import { officialSpawnArgs, terminateKernelProcess } from "./spawn.js";
 
 /**
@@ -27,6 +27,7 @@ export async function runOfficialLogin(
       disableTelemetry: config.disableTelemetry
     });
     await prepareIsolatedDirectory(isolation);
+    await ensureDefaultProviderConfig(environment);
     const binary = await ensureManagedOfficialKernel(environment);
     if (!existsSync(binary)) {
       throw new Error(

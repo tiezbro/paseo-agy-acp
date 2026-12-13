@@ -222,13 +222,13 @@ sequenceDiagram
 在运行 Paseo daemon 的主机上安装发布包。如果要从源码构建同一个安装包，先切到对应发布 tag，再按「开发验证」步骤打包。
 
 ```bash
-npm install --global ./paseo-agy-acp-3.0.0.tgz
+npm install --global ./paseo-agy-acp-3.0.1.tgz
 paseo-agy-acp --prepare-kernel
 paseo-agy-acp --doctor
 paseo-agy-acp --login
 ```
 
-`--prepare-kernel` 数秒内即可下载并按 SHA-256 校验锁定版 `antigravity-cli 1.5.29`，`--doctor` 同步审计二进制收据与四重隔离状态，`--login` 在隔离目录中调用原生 `antigravity acp --login`（在任意浏览器打开输出的 Google 授权链接，将授权码或落地 URL 粘贴回终端即可）。
+`--prepare-kernel` 数秒内即可下载并按 SHA-256 校验锁定版 `antigravity-cli 1.5.29`，同时自动初始化默认的 `paseo-agy-acp.json` 与 `config/mcp_config.json`（`0600`，绝不覆盖已有配置）；`--doctor` 同步审计二进制收据、配置摘要、四重隔离状态、OAuth 凭据存在与权限及旧版 v2 凭据迁移提示；`--login` 在隔离目录中调用原生 `antigravity acp --login`（在任意浏览器打开输出的 Google 授权链接，将授权码或落地 URL 粘贴回终端即可）。
 
 将以下示例合并到 `~/.paseo/config.json` 的 `agents.providers` 中。若 daemon 的 `PATH` 找不到可执行文件，请将 `command` 改为绝对路径。
 
@@ -249,50 +249,6 @@ paseo-agy-acp --login
 
 配置仅对新启动的 agent 生效。在 Paseo 中新建会话时选择 **Antigravity Pro** 即可。
 
-### 使用可选 Paseo 插件注册 provider
-
-在 Paseo 0.17.4 或更新版本中，可以通过配套插件注册 `paseo-agy-acp` provider。
-
-1. 在运行 Paseo daemon 的主机上安装适配器、准备 `1.5.29` 内核并完成登录。
-
-   ```bash
-   npm install --global paseo-agy-acp@3.0.0
-   paseo-agy-acp --prepare-kernel
-   ```
-
-2. 在目标 daemon 的「设置 → 插件」中开启「启用插件」，再安装同一 npm 版本中的配套插件。
-
-   ```bash
-   paseo plugin install npm:paseo-agy-acp@3.0.0:plugins/paseo-agy-acp
-   ```
-
-3. 若 `~/.paseo/config.json` 已有 `agents.providers["paseo-agy-acp"]`，请删除其 `extends` 与 `kind` 字段以交由插件注册，并保留已有的 `command`、`env` 等覆盖项。
-
-   ```json
-   {
-     "agents": {
-       "providers": {
-         "paseo-agy-acp": {
-           "enabled": true,
-           "label": "Antigravity Pro",
-           "command": ["paseo-agy-acp"]
-         }
-       }
-     }
-   }
-   ```
-
-   如果 daemon 的 `PATH` 能找到适配器且无需自定义设置，使用插件默认配置即可。
-
-4. 重载配置并确认插件处于 `running` 状态。
-
-   ```bash
-   paseo reload --json
-   paseo plugin ls paseo-agy-acp --json
-   ```
-
-升级时请同步升级适配器和插件。
-
 <!-- readme:configuration -->
 ## 配置
 
@@ -307,7 +263,7 @@ paseo-agy-acp --login
 | `AGY_ACP_CANCEL_TIMEOUT_MS` | 等待内核确认取消的超时时间（毫秒，正整数，默认 `30000`）。 |
 | `PASEO_AGY_ACP_OFFICIAL_BIN` | 显式非托管二进制路径（主要用于测试夹具）；留空以使用锁定托管版 `1.5.29`。 |
 
-- **模式与权限：** 原生 `1.5.29` 模式 ID 为 `default`、`accept-edits`、`plan` 与 `auto`。旧配置中的 `auto_edit` / `accept_edits` 自动规范为 `accept-edits`，`yolo` / `dangerously-skip-permissions` 自动规范为 `auto`。`dangerouslySkipPermissions` 默认为 **`true`**（无需建配置文件，安装即自动审批工具请求）。
+- **模式与权限：** 原生 `1.5.29` 模式 ID 为 `default`、`accept-edits`、`plan` 与 `auto`。旧配置中的 `auto_edit` / `accept_edits` 自动规范为 `accept-edits`，`yolo` / `dangerously-skip-permissions` 自动规范为 `auto`。`dangerouslySkipPermissions` 默认为 **`true`**，在 Paseo 中为 `default` / `accept-edits` / `auto` 呈现明确的 Turbo 自动审批说明，同时保持 `plan` 为非无人值守（`paseo.dev/unattended: false`）。
 - **技能发现：** 扫描配置目录、工作区根目录、全局 Gemini/Agents/Codex 目录及 Paseo 兼容目录，同名时工作区技能优先于全局技能。设置 `user-invocable: false` 可在斜杠菜单中隐藏。会话级只读 MCP `paseo_skills` 默认急加载，仅读取已发现的技能目录，单文件上限 1 MiB。
 
 <a name="provider-instance-setup"></a>
@@ -354,12 +310,12 @@ paseo reload --json
 
 ### 按 Provider 使用 `paseo-agy-acp.json` 配置
 
-每个 Provider 的独立 `GEMINI_HOME` 目录划分如下：
+首次初始化（`--prepare-kernel`、`--login` 或首次 ACP 启动）时，`paseo-agy-acp` 会在 `<GEMINI_HOME>`（单账号模式为 `~/.gemini`）下自动创建目录结构与默认配置文件（目录 `0700`、文件 `0600`，原子 `wx` 写入，绝不覆盖已有文件）：
 
 ```text
-~/.paseo-agy-acp/<Provider Name>/
-├── paseo-agy-acp.json                  # 可选：paseo-agy-acp 读取的按 Provider 协议与启动配置
-├── config/mcp_config.json              # --doctor 审计权限（启动时自动收紧至 0600）
+~/.paseo-agy-acp/<Provider Name>/       # 单账号模式为 ~/.gemini/
+├── paseo-agy-acp.json                  # 自动创建的按 Provider 默认配置（0600）
+├── config/mcp_config.json              # 自动创建的默认 {"mcpServers": {}}（0600），由 --doctor 审计
 └── antigravity-cli/                    # 默认 --app-data-dir（权限 0700）
     ├── installation_id                 # 该账号独立的设备标识
     └── antigravity-oauth-token         # 该账号独立的 OAuth 凭据（0600，与桌面 Keyring 隔离）
@@ -369,7 +325,7 @@ paseo reload --json
 
 | 键名 | 类型 | 默认值 | 行为说明 |
 | --- | --- | --- | --- |
-| `dangerouslySkipPermissions` | 布尔值 | **`true`** | 安装即默认传入 `--dangerously-skip-permissions` 并标注无人值守模式；若某账号需要手动审批，设为 `false` 即可关闭。 |
+| `dangerouslySkipPermissions` | 布尔值 | **`true`** | 安装即默认传入 `--dangerously-skip-permissions` 并标注执行模式为无人值守（Turbo）；若某账号需要手动审批，设为 `false` 即可关闭。 |
 | `appDataDir` | 相对单段字符串 | `"antigravity-cli"` | 传给 `--app-data-dir`；拒绝绝对路径与 `..`。 |
 | `disableTelemetry` | 布尔值 | **`true`** | 为 `true` 时传入 `--disable-telemetry`。 |
 | `sandbox` | 布尔值 | `false` | 为 `true` 时向 `antigravity acp` 传入 `--sandbox`。 |
@@ -393,29 +349,29 @@ paseo reload --json
 
 实现与校验细节参见[配置读取代码](./ACP%20Connector/official-kernel/protocol-config.ts)与[配置测试](./tests/provider-protocol-config.test.ts)。
 
-### 从 v2.x 升级到 v3.0.0：操作变化与迁移指南
+### 从 v2.x 升级到 v3：操作变化与迁移指南
 
 #### Paseo 内与日常操作的变化
 
-- **权限模式与默认无人值守：** Paseo 界面中不再显示旧版 `Auto Edit` / `YOLO`，改为 `1.5.29` 原生模式（`Default`、`Accept Edits`、`Plan`）。`3.0.0` 默认开启 `dangerouslySkipPermissions: true`，装上即自动放行工具权限；如需恢复逐次确认，在对应账号的 `paseo-agy-acp.json` 中写入 `"dangerouslySkipPermissions": false`。
+- **权限模式与默认无人值守：** Paseo 界面中不再显示旧版 `Auto Edit` / `YOLO`，改为 `1.5.29` 原生模式（`Default`、`Accept Edits`、`Plan`）。v3 默认开启 `dangerouslySkipPermissions: true`，装上即以 Turbo 自动放行工具权限；如需恢复逐次确认，在对应账号的 `paseo-agy-acp.json` 中写入 `"dangerouslySkipPermissions": false`。
 - **原生上下文用量显示：** 会话上下文占用直接经 `usage_update` 透传到 Paseo 0.18.1+。
 - **更干净的输出流与原生模型目录：** 退役旧版 Linux x64 `.par` 补丁、固定档显示垫片、轮播/系统消息改写器以及适配器注入的重试/503 文本，直接向 Paseo 呈现 `1.5.29` 原生 `configOptions` 与带 `messageId` 的流式回复。
 - **秒级内核准备与无头友好登录：** `--prepare-kernel` 直接拉取单文件 Go 二进制（告别旧版数分钟的 Python `.par` 补丁构建）；`--login` 改为 Google 授权码粘贴流程，远程主机无需折腾 `localhost` 回调转发。
 
 #### 升级迁移操作清单（逐项核对）
 
-1. **升级适配器（及配套插件）并准备 `1.5.29` 内核：**
-   - 执行 `paseo-agy-acp --prepare-kernel`，将经 SHA-256 校验的内核安装到 `~/.local/opt/antigravity-cli-1.5.29/antigravity`。
+1. **升级适配器并准备 `1.5.29` 内核：**
+   - 执行 `paseo-agy-acp --prepare-kernel`，将经 SHA-256 校验的内核安装到 `~/.local/opt/antigravity-cli-1.5.29/antigravity`，并自动初始化默认配置文件。
    - 旧目录 `~/.local/opt/agy-acp-server-*` 与 `~/.local/opt/paseo-agy-acp-kernel-compat` 不再使用，待旧会话全部结束后可安全删除。
 2. **为每个隔离账号重新登录一次：**
-   - `1.5.29` 将隔离凭据保存在 `<GEMINI_HOME>/antigravity-cli/antigravity-oauth-token`（`0600`），**不再读取**旧版 `<GEMINI_HOME>/antigravity-acp/acp_token.json`。
+   - `1.5.29` 将隔离凭据保存在 `<GEMINI_HOME>/antigravity-cli/antigravity-oauth-token`（`0600`），**不再读取**旧版 `<GEMINI_HOME>/antigravity-acp/acp_token.json`（登录前 `--doctor` 会给出 `legacyTokenDetected: true` 迁移提示）。
    - 为每个已注册账号执行一次 `GEMINI_HOME=<provider-dir> paseo-agy-acp --login`（若该账号使用代理，保持同步设置 `PASEO_AGY_ACP_PROXY_URL`）。
 3. **迁移按 Provider 配置（`disableSubagents` 已退役）：**
    - 旧版 `$GEMINI_HOME/antigravity-acp/config.json` 不再被读取；若把 `disableSubagents` 写入新的 `<GEMINI_HOME>/paseo-agy-acp.json`，适配器会快速失败并给出明确迁移报错——请改用自定义 `--agent` 或 `<GEMINI_HOME>/paseo-agy-acp.json` 的原生 `1.5.29` 选项。
 4. **账号额度命令（`--usage` 已退役）：**
-   - `3.0.0` 调用 `paseo-agy-acp --usage` 会输出迁移提示并退出 1；会话上下文占用请看 Paseo 原生 `usage_update`，账号剩余额度请以 Google 官方界面为准。
+   - v3 调用 `paseo-agy-acp --usage` 会输出迁移提示并退出 1；会话上下文占用请看 Paseo 原生 `usage_update`，账号剩余额度请以 Google 官方界面为准。
 5. **用 `--doctor` 逐账号审计后再重载 Paseo：**
-   - 为每个 Provider 运行 `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor`，确认 `ready: true`、`kernel.checksumVerified: true`、`isolation.isolated: true`、`isolation.keyringIsolated: true`、`isolation.mcpConfigPermissionsOk: true`，最后执行 `paseo reload --json`。
+   - 为每个 Provider 运行 `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor`，确认 `ready: true`、`kernel.checksumVerified: true`、`isolation.isolated: true`、`isolation.keyringIsolated: true`、`isolation.oauthTokenPresent: true`、`isolation.oauthTokenPermissionsOk: true`、`isolation.mcpConfigPermissionsOk: true`，最后执行 `paseo reload --json`。
 
 ### 给 Pro 和 Max 分别设置代理
 
@@ -433,7 +389,7 @@ paseo reload --json
 <!-- readme:operations -->
 ## 运维与验收
 
-升级或重构建后，请先在终端执行 `paseo-agy-acp --prepare-kernel`，避免首次下载超出 Paseo 的 20 秒诊断超时；随后带上各 Provider 的 `GEMINI_HOME` 运行 `paseo-agy-acp --doctor`，确认 `checksumVerified: true` 与 `isolation.isolated: true`（包含非空 `mcp_config.json` 的 `0600` 权限审计）。
+升级或重构建后，请先在终端执行 `paseo-agy-acp --prepare-kernel`，避免首次下载超出 Paseo 的 20 秒诊断超时；随后带上各 Provider 的 `GEMINI_HOME` 运行 `paseo-agy-acp --doctor`，确认 `checksumVerified: true`、`config`、`isolation.isolated: true`、`isolation.oauthTokenPresent: true` 以及凭据与 `mcp_config.json` 的 `0600` 权限审计。
 
 - [旧排队配置迁移](docs/operations/admission.md)
 - [轻量适配器验收](docs/operations/lightweight-adapter.md)
@@ -442,7 +398,6 @@ paseo reload --json
 - [分组模型的真实账号验收](docs/operations/2026-11-22-grouped-model-acceptance.md)
 - [跨主机验收](docs/operations/paseo-cross-host-e2e.md)
 - [npm 发布](docs/operations/npm-publishing.md)
-- [插件随 Release 发布、安装与升级](docs/operations/plugin-releases.md)
 
 <!-- readme:development -->
 ## 开发验证

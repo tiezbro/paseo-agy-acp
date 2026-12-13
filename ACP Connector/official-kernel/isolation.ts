@@ -1,9 +1,11 @@
-import { chmod, mkdir, stat } from "node:fs/promises";
+import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { providerProxyEnvironment } from "./egress.js";
+import { isRecord } from "./json-rpc.js";
 
 export const DEFAULT_APP_DATA_DIR = "antigravity-cli";
+const DEFAULT_MCP_CONFIG_CONTENT = `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`;
 const SAFE_APP_DATA_DIR = /^[A-Za-z0-9._-]+$/;
 
 /**
@@ -44,6 +46,9 @@ export interface IsolationHealthReport {
   readonly keyringIsolated: boolean;
   readonly proxyConfigured: boolean;
   readonly installationIdPresent: boolean;
+  readonly oauthTokenPresent: boolean;
+  readonly oauthTokenPermissionsOk: boolean;
+  readonly legacyTokenDetected: boolean;
   readonly mcpConfigPermissionsOk: boolean;
   readonly issues: readonly string[];
 }
@@ -123,25 +128,42 @@ export function resolveIsolationProfile(
 }
 
 /**
- * Ensures the isolated account profile directory exists with owner-only
- * permissions on POSIX without copying any state from host defaults.
+ * Ensures the account profile directory tree (`<geminiDir>`, `<dataDir>`,
+ * `<geminiDir>/config`, and default `config/mcp_config.json`) exists with
+ * owner-only permissions on POSIX without copying any state from host defaults
+ * or overwriting existing files.
  */
 export async function prepareIsolatedDirectory(
   profile: IsolationProfile,
   platform: NodeJS.Platform = process.platform
 ): Promise<void> {
-  if (!profile.isolated) return;
-  await mkdir(profile.geminiDir, { recursive: true, mode: platform === "win32" ? undefined : 0o700 });
-  await mkdir(profile.dataDir, { recursive: true, mode: platform === "win32" ? undefined : 0o700 });
+  const dirMode = platform === "win32" ? undefined : 0o700;
+  const fileMode = platform === "win32" ? undefined : 0o600;
+  const configDir = path.join(profile.geminiDir, "config");
+  const mcpConfigPath = path.join(configDir, "mcp_config.json");
+
+  await mkdir(profile.geminiDir, { recursive: true, mode: dirMode });
+  await mkdir(profile.dataDir, { recursive: true, mode: dirMode });
+  await mkdir(configDir, { recursive: true, mode: dirMode });
+
+  try {
+    await writeFile(mcpConfigPath, DEFAULT_MCP_CONFIG_CONTENT, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: fileMode
+    });
+  } catch (error) {
+    if (!isRecord(error) || error.code !== "EEXIST") throw error;
+  }
+
   if (platform !== "win32") {
-    const mcpConfigPath = path.join(profile.geminiDir, "config", "mcp_config.json");
     try {
       const info = await stat(mcpConfigPath);
       if (info.isFile() && (info.mode & 0o077) !== 0) {
         await chmod(mcpConfigPath, 0o600);
       }
     } catch {
-      // File not present yet; nothing to tighten.
+      // File not accessible; nothing to tighten.
     }
   }
 }
@@ -178,13 +200,16 @@ export function isolationSpawnArgs(profile: IsolationProfile): string[] {
   return args;
 }
 
-/** Read-only 4-layer isolation audit used by `--doctor`. */
+/** Read-only 4-layer isolation audit used by `--doctor` (never reads token contents). */
 export async function inspectIsolationHealth(
   profile: IsolationProfile,
   platform: NodeJS.Platform = process.platform
 ): Promise<IsolationHealthReport> {
   const issues: string[] = [];
   let installationIdPresent = false;
+  let oauthTokenPresent = false;
+  let oauthTokenPermissionsOk = true;
+  let legacyTokenDetected = false;
   let mcpConfigPermissionsOk = true;
 
   try {
@@ -192,6 +217,27 @@ export async function inspectIsolationHealth(
     installationIdPresent = idStat.isFile() && idStat.size > 0;
   } catch {
     installationIdPresent = false;
+  }
+
+  const oauthTokenPath = path.join(profile.dataDir, "antigravity-oauth-token");
+  try {
+    const tokenStat = await stat(oauthTokenPath);
+    oauthTokenPresent = tokenStat.isFile() && tokenStat.size > 0;
+    if (platform !== "win32" && oauthTokenPresent && (tokenStat.mode & 0o077) !== 0) {
+      oauthTokenPermissionsOk = false;
+      issues.push(`antigravity-oauth-token 权限过宽（${oauthTokenPath}），建议设为 0600。`);
+    }
+  } catch {
+    oauthTokenPresent = false;
+  }
+
+  if (!oauthTokenPresent) {
+    try {
+      const legacyStat = await stat(path.join(profile.geminiDir, "antigravity-acp", "acp_token.json"));
+      legacyTokenDetected = legacyStat.isFile() && legacyStat.size > 0;
+    } catch {
+      legacyTokenDetected = false;
+    }
   }
 
   if (platform !== "win32") {
@@ -218,6 +264,9 @@ export async function inspectIsolationHealth(
     keyringIsolated: profile.keyringIsolated,
     proxyConfigured: profile.proxyConfigured,
     installationIdPresent,
+    oauthTokenPresent,
+    oauthTokenPermissionsOk,
+    legacyTokenDetected,
     mcpConfigPermissionsOk,
     issues
   });

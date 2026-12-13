@@ -1,7 +1,7 @@
 import type { Readable, Writable } from "node:stream";
 import { ensureManagedOfficialKernel } from "./ensure-managed-kernel.js";
 import { prepareIsolatedDirectory, resolveIsolationProfile } from "./isolation.js";
-import { readProtocolConfig } from "./protocol-config.js";
+import { ensureDefaultProviderConfig, readProtocolConfig } from "./protocol-config.js";
 import { OfficialKernelProxy } from "./proxy.js";
 import { spawnOfficialKernel, terminateKernelProcess } from "./spawn.js";
 
@@ -20,6 +20,7 @@ export async function runOfficialKernel(options: RunOfficialKernelOptions): Prom
     disableTelemetry: config.disableTelemetry
   });
   await prepareIsolatedDirectory(isolation);
+  await ensureDefaultProviderConfig(env);
   const binary = await ensureManagedOfficialKernel(env);
   const child = spawnOfficialKernel(
     {

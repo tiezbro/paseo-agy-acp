@@ -8,7 +8,7 @@ const builtEntry = path.join(repositoryRoot, "dist/ACP Connector/agent.js");
 const builtCliEntry = path.join(repositoryRoot, "dist/ACP Connector/main.js");
 
 describe("published package entry", () => {
-  it("reports v3.0.0 managed kernel and isolation capabilities through --version --capabilities without starting the kernel", () => {
+  it("reports v3.0.1 managed kernel and isolation capabilities through --version --capabilities without starting the kernel", () => {
     const result = spawnSync(process.execPath, [builtCliEntry, "--version", "--capabilities"], {
       cwd: repositoryRoot,
       encoding: "utf8",
@@ -19,7 +19,7 @@ describe("published package entry", () => {
     expect(result.stderr).toBe("");
     expect(JSON.parse(result.stdout)).toEqual({
       name: "paseo-agy-acp",
-      version: "3.0.0",
+      version: "3.0.1",
       kernelVersion: "1.5.29",
       capabilities: { managedKernel: "1.5.29", isolation: 4 }
     });
@@ -77,7 +77,7 @@ describe("published package entry", () => {
     if ("timeout" in result) child.kill("SIGKILL");
 
     expect(result).toEqual({ code: 0, signal: null });
-    expect(stdout).toBe("3.0.0\n");
+    expect(stdout).toBe("3.0.1\n");
     expect(stderr).toBe("");
   });
 });

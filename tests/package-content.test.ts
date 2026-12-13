@@ -15,12 +15,12 @@ describe("published package content", () => {
     expect(parseNpmPackPaths(payload)).toEqual(["README.md", "package.json"]);
   });
 
-  it("contains the v3.0.0 CLI and self-owned assets without legacy compat or kernel artifacts", () => {
+  it("contains the v3.0.1 CLI and self-owned assets without companion plugin, legacy compat or kernel artifacts", () => {
     const manifest = JSON.parse(readFileSync(path.join(repositoryRoot, "package.json"), "utf8")) as {
       version?: string;
       bin?: Record<string, string>;
     };
-    expect(manifest.version).toBe("3.0.0");
+    expect(manifest.version).toBe("3.0.1");
     expect(manifest.bin?.["paseo-agy-acp"]).toBe("dist/ACP Connector/main.js");
     expect(manifest.bin?.["agy-acp"]).toBe("dist/ACP Connector/main.js");
     expect(manifest.bin?.["agy-acp-prepare-official-kernel-compat"]).toBeUndefined();
@@ -31,11 +31,7 @@ describe("published package content", () => {
       "dist/ACP Connector/official-kernel/isolation.js",
       "dist/ACP Connector/official-kernel/protocol-config.js",
       "dist/ACP Connector/official-kernel/proxy.js",
-      "dist/ACP Connector/official-kernel/spawn.js",
-      "plugins/paseo-agy-acp/paseo-plugin.json",
-      "plugins/paseo-agy-acp/package.json",
-      "plugins/paseo-agy-acp/index.server.ts",
-      "plugins/paseo-agy-acp/OVERVIEW.md"
+      "dist/ACP Connector/official-kernel/spawn.js"
     ]));
     for (const retired of [
       "scripts/prepare-official-kernel-compat.mjs",
@@ -43,6 +39,10 @@ describe("published package content", () => {
       "dist/ACP Connector/official-kernel/kernel-compat-lifecycle.js",
       "dist/ACP Connector/official-kernel/usage.js",
       "dist/ACP Connector/official-kernel/system-message-fold.js",
+      "plugins/paseo-agy-acp/paseo-plugin.json",
+      "plugins/paseo-agy-acp/package.json",
+      "plugins/paseo-agy-acp/index.server.ts",
+      "plugins/paseo-agy-acp/OVERVIEW.md",
       "plugins/paseo-agy-acp/server/usage.ts"
     ]) {
       expect(packedPaths).not.toContain(retired);
@@ -96,6 +96,5 @@ function isExpectedPublishedPath(entry: string): boolean {
     entry === "README.zh-CN.md" ||
     entry === "CHANGELOG.md" ||
     entry === "LICENSE" ||
-    /^plugins\/paseo-agy-acp\/(?:paseo-plugin\.json|package\.json|index\.server\.ts|OVERVIEW\.md)$/.test(entry) ||
     /^dist\/ACP Connector\/.+\.(?:js|d\.ts|js\.map)$/.test(entry);
 }

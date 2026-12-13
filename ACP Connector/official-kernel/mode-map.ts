@@ -77,6 +77,12 @@ function describeModel(option: unknown): unknown {
   return name ? { ...option, name } : option;
 }
 
+const TURBO_MODE_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
+  default: "Turbo (auto-approved): Run all commands and edits without restrictions.",
+  "accept-edits": "Auto-approved (Turbo): Approve file edits and commands without asking.",
+  auto: "Auto-approved (Turbo): Automatically run tools without asking."
+});
+
 function describeMode(option: unknown, unattendedOverride: boolean): unknown {
   if (!isRecord(option)) return option;
   if (Array.isArray(option.options)) {
@@ -84,11 +90,17 @@ function describeMode(option: unknown, unattendedOverride: boolean): unknown {
   }
   const id = option.id ?? option.value;
   if (typeof id !== "string" || (!OFFICIAL_MODE_SET.has(id) && id !== "yolo")) return option;
+  const isPlan = id === "plan";
+  const unattended = !isPlan && (unattendedOverride || id === "yolo");
+  const turboDescription = unattended && Object.hasOwn(TURBO_MODE_DESCRIPTIONS, id)
+    ? TURBO_MODE_DESCRIPTIONS[id]
+    : undefined;
   return {
     ...option,
+    ...(turboDescription ? { description: turboDescription } : {}),
     _meta: {
       ...(isRecord(option._meta) ? option._meta : {}),
-      "paseo.dev/unattended": unattendedOverride || id === "yolo"
+      "paseo.dev/unattended": unattended
     }
   };
 }

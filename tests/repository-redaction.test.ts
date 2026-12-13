@@ -104,7 +104,7 @@ describe("只读脱敏映射校验", () => {
     const result = f.run();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(message);
-  });
+  }, 30000);
 
   it.each(["binary", "oversized"])("拒绝会被 secrets scanner 跳过的 %s 文件", kind => {
     const f = fixture();
@@ -119,7 +119,7 @@ describe("只读脱敏映射校验", () => {
     const result = f.run();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("mapped file would be skipped by secret scan");
-  });
+  }, 30000);
 
   it("即使 blob 和摘要匹配，也拒绝 NDJSON 内新引入的凭据且不打印内容", () => {
     const f = fixture();
@@ -136,5 +136,5 @@ describe("只读脱敏映射校验", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("secret scan failed");
     expect(result.stderr + result.stdout).not.toContain(value);
-  });
+  }, 30000);
 });

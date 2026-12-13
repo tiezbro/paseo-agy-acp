@@ -2,6 +2,22 @@
 
 All notable changes to `paseo-agy-acp` are recorded here.
 
+## 3.0.1 - 2026-12-13
+
+### Added
+
+- **Auto-Create Default Configs on First Initialization:** `--prepare-kernel`, `--login`, and first ACP startup now automatically initialize `<GEMINI_HOME>/` (`0700`), `<GEMINI_HOME>/<appDataDir>/` (`0700`), `<GEMINI_HOME>/paseo-agy-acp.json` (`0600`, atomic `wx` create with all 8 default options), and `<GEMINI_HOME>/config/mcp_config.json` (`0600`, `{ "mcpServers": {} }`) for both isolated `GEMINI_HOME` profiles and single-account `~/.gemini`, without ever overwriting existing files.
+- **Unified Single-Account Config Reading:** `readProtocolConfig` now uniformly reads `~/.gemini/paseo-agy-acp.json` when `GEMINI_HOME` is unset (and `PASEO_AGY_ACP_CONFIG` is not explicitly set).
+- **Enriched `--doctor` Read-Only Audit:** Added `config` summary (`path`, `exists`, `dangerouslySkipPermissions`, `sandbox`, `disableTelemetry`, `nativeSystemContext`, `appDataDir`), `isolation.oauthTokenPresent` / `isolation.oauthTokenPermissionsOk` (`0600` check without reading token contents), and `isolation.legacyTokenDetected` + non-blocking `migrationHint` when a v2 `antigravity-acp/acp_token.json` exists without a v3 `antigravity-oauth-token`.
+
+### Changed
+
+- **Turbo Mode Descriptions Aligned with Official Antigravity Local Permissions:** When `dangerouslySkipPermissions` is `true`, `default`, `accept-edits`, and `auto` present clear Turbo auto-approved descriptions in Paseo while keeping official mode IDs untouched and marking `plan` as non-unattended (`paseo.dev/unattended: false`). When `dangerouslySkipPermissions` is `false`, native `1.5.29` descriptions are preserved unchanged.
+
+### Removed
+
+- **Removed Unused Companion Paseo Plugin:** Deleted `plugins/paseo-agy-acp/`, `docs/operations/plugin-releases.md`, `scripts/verify-paseo-plugin-upgrade.mjs`, and their packaging/CI steps. Providers register directly via `~/.paseo/config.json` (`extends: "acp"`).
+
 ## 3.0.0 - 2026-12-13
 
 ### Breaking Changes

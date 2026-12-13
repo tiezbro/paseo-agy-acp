@@ -57,9 +57,22 @@ describe("official capability transport parity", () => {
           configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: "default",
             options: modes.map(({ id, ...rest }) => ({ ...rest, value: id })) }] };
         h.reply({ jsonrpc: "2.0", id: 11, result });
-        const policies = [true, true, true, true, undefined];
-        const expectedModes = modes.map((mode, index) => ({ ...mode, _meta: { ...mode._meta,
-          ...(policies[index] === undefined ? {} : { "paseo.dev/unattended": policies[index] }) } }));
+        const policies = [true, true, false, true, undefined];
+        const descriptions = [
+          "Turbo (auto-approved): Run all commands and edits without restrictions.",
+          "Auto-approved (Turbo): Approve file edits and commands without asking.",
+          undefined,
+          "Auto-approved (Turbo): Automatically run tools without asking.",
+          undefined
+        ];
+        const expectedModes = modes.map((mode, index) => ({
+          ...mode,
+          ...(descriptions[index] === undefined ? {} : { description: descriptions[index] }),
+          _meta: {
+            ...mode._meta,
+            ...(policies[index] === undefined ? {} : { "paseo.dev/unattended": policies[index] })
+          }
+        }));
         expect(h.toClient).toContainEqual({ jsonrpc: "2.0", id: 11, result: { ...result,
           modes: { ...result.modes, availableModes: expectedModes },
           configOptions: [{ ...result.configOptions[0], options: expectedModes.map(({ id, ...rest }) => ({ ...rest, value: id })) }] } });

@@ -19,5 +19,10 @@ export {
 } from "./official-kernel/isolation.js";
 export { resolveAcpKernel } from "./official-kernel/kernel.js";
 export { runOfficialLogin } from "./official-kernel/login.js";
-export { readProtocolConfig } from "./official-kernel/protocol-config.js";
+export {
+  DEFAULT_PROVIDER_CONFIG,
+  ensureDefaultProviderConfig,
+  readProtocolConfig,
+  resolveConfigFilePath
+} from "./official-kernel/protocol-config.js";
 export { runOfficialKernel } from "./official-kernel/run.js";

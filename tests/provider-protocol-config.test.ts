@@ -52,8 +52,9 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         modes: {
           currentModeId: "default",
           availableModes: [
-            { id: "default", name: "Default" },
-            { id: "auto", name: "Auto", _meta: { autoReview: true } }
+            { id: "default", name: "Default", description: "Ask before running commands or editing files." },
+            { id: "plan", name: "Plan", description: "Plan carefully before executing a task." },
+            { id: "auto", name: "Auto", description: "Automatically decide if commands run.", _meta: { autoReview: true } }
           ]
         }
       }
@@ -115,7 +116,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     }
   }
 
-  it("reads only the configured provider's paseo-agy-acp.json, translates native flags, and merges eagerMcpServers", async () => {
+  it("reads configured provider and single-account ~/.gemini paseo-agy-acp.json, translates native flags, and annotates Turbo mode descriptions", async () => {
     const pro = await configure("Antigravity Pro", JSON.stringify({
       appDataDir: "profile-pro",
       sandbox: true,
@@ -126,8 +127,6 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       eagerMcpServers: ["paseo"],
       forceAllToolsEager: true
     }));
-    // Default ~/.gemini/paseo-agy-acp.json must never be read silently when GEMINI_HOME is unset.
-    await configure("", JSON.stringify({ sandbox: true }), ".gemini");
 
     const proReply = await request("~/" + path.relative(home, pro.base), "session/new", {
       _meta: { custom: { source: "client" }, antigravity: { systemPrompt: { append: "keep" } } }
@@ -161,10 +160,27 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       }
     });
     expect(proReply.response.result.modes.availableModes).toEqual([
-      { id: "default", name: "Default", _meta: { "paseo.dev/unattended": true } },
-      { id: "auto", name: "Auto", _meta: { autoReview: true, "paseo.dev/unattended": true } }
+      {
+        id: "default",
+        name: "Default",
+        description: "Turbo (auto-approved): Run all commands and edits without restrictions.",
+        _meta: { "paseo.dev/unattended": true }
+      },
+      {
+        id: "plan",
+        name: "Plan",
+        description: "Plan carefully before executing a task.",
+        _meta: { "paseo.dev/unattended": false }
+      },
+      {
+        id: "auto",
+        name: "Auto",
+        description: "Auto-approved (Turbo): Automatically run tools without asking.",
+        _meta: { autoReview: true, "paseo.dev/unattended": true }
+      }
     ]);
 
+    // Single-account mode (GEMINI_HOME unset) auto-creates ~/.gemini/paseo-agy-acp.json & config/mcp_config.json.
     const defaultReply = await request(undefined, "session/new");
     expect(defaultReply.spawn.argv).toEqual([
       "acp",
@@ -179,9 +195,49 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     expect(defaultReply.forwarded.params._meta).toEqual({
       antigravity: { eagerMcpServers: ["paseo_skills"] }
     });
-    expect(defaultReply.response.result.modes.availableModes).toEqual([
-      { id: "default", name: "Default", _meta: { "paseo.dev/unattended": true } },
-      { id: "auto", name: "Auto", _meta: { autoReview: true, "paseo.dev/unattended": true } }
+    expect(JSON.parse(await readFile(path.join(home, ".gemini", PROVIDER_CONFIG_FILENAME), "utf8"))).toMatchObject({
+      dangerouslySkipPermissions: true,
+      appDataDir: "antigravity-cli",
+      disableTelemetry: true,
+      sandbox: false,
+      nativeSystemContext: true
+    });
+    expect(JSON.parse(await readFile(path.join(home, ".gemini", "config", "mcp_config.json"), "utf8"))).toEqual({
+      mcpServers: {}
+    });
+
+    // Editing ~/.gemini/paseo-agy-acp.json applies cleanly in single-account mode without being overwritten.
+    await configure("", JSON.stringify({ sandbox: true, dangerouslySkipPermissions: false }), ".gemini");
+    const singleEditedReply = await request(undefined, "session/new");
+    expect(singleEditedReply.spawn.argv).toEqual([
+      "acp",
+      "--process-per-session",
+      "--gemini-dir",
+      path.join(home, ".gemini"),
+      "--app-data-dir",
+      "antigravity-cli",
+      "--disable-telemetry",
+      "--sandbox"
+    ]);
+    expect(singleEditedReply.response.result.modes.availableModes).toEqual([
+      {
+        id: "default",
+        name: "Default",
+        description: "Ask before running commands or editing files.",
+        _meta: { "paseo.dev/unattended": false }
+      },
+      {
+        id: "plan",
+        name: "Plan",
+        description: "Plan carefully before executing a task.",
+        _meta: { "paseo.dev/unattended": false }
+      },
+      {
+        id: "auto",
+        name: "Auto",
+        description: "Automatically decide if commands run.",
+        _meta: { autoReview: true, "paseo.dev/unattended": false }
+      }
     ]);
 
     const strict = await configure("Antigravity Strict", JSON.stringify({
@@ -198,8 +254,24 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       "--disable-telemetry"
     ]);
     expect(strictReply.response.result.modes.availableModes).toEqual([
-      { id: "default", name: "Default", _meta: { "paseo.dev/unattended": false } },
-      { id: "auto", name: "Auto", _meta: { autoReview: true, "paseo.dev/unattended": false } }
+      {
+        id: "default",
+        name: "Default",
+        description: "Ask before running commands or editing files.",
+        _meta: { "paseo.dev/unattended": false }
+      },
+      {
+        id: "plan",
+        name: "Plan",
+        description: "Plan carefully before executing a task.",
+        _meta: { "paseo.dev/unattended": false }
+      },
+      {
+        id: "auto",
+        name: "Auto",
+        description: "Automatically decide if commands run.",
+        _meta: { autoReview: true, "paseo.dev/unattended": false }
+      }
     ]);
   });
 
