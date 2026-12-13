@@ -372,8 +372,77 @@ See the [config reader](./ACP%20Connector/official-kernel/protocol-config.ts) an
    - Legacy `$GEMINI_HOME/antigravity-acp/config.json` is no longer read. Writing `disableSubagents` into `<GEMINI_HOME>/paseo-agy-acp.json` fails fast with an explicit migration error—use a custom `--agent` profile or `<GEMINI_HOME>/paseo-agy-acp.json` native `1.5.29` options instead.
 4. **Account quota (`--usage` retired):**
    - `paseo-agy-acp --usage` exits with code 1 and migration guidance in v3. Use Paseo's native `usage_update` display for per-session context usage and Google's official interface for account quota.
-5. **Verify every account with `--doctor` before reloading Paseo:**
+5. **Preserve or migrate legacy v2 conversation history (optional):**
+   - See **Migrating legacy v2 conversation history** below before removing `<GEMINI_HOME>/antigravity-acp/`.
+6. **Verify every account with `--doctor` before reloading Paseo:**
    - Run `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor` for each provider and confirm `ready: true`, `kernel.checksumVerified: true`, `isolation.isolated: true`, `isolation.keyringIsolated: true`, `isolation.oauthTokenPresent: true`, `isolation.oauthTokenPermissionsOk: true`, and `isolation.mcpConfigPermissionsOk: true`, then run `paseo reload --json`.
+
+#### Migrating legacy v2 conversation history
+
+v2 stored sessions under `<GEMINI_HOME>/antigravity-acp/conversations/` (`.db` + `.meta`) and `<GEMINI_HOME>/antigravity-acp/brain/`. v3 (`antigravity-cli 1.5.29`) stores them under `<GEMINI_HOME>/antigravity-cli/conversations/` (`.db`), `<GEMINI_HOME>/antigravity-cli/brain/`, and indexes them in `<GEMINI_HOME>/antigravity-cli/conversation_summaries.db`.
+
+Both versions use the same 7-table SQLite schema (`steps`, `gen_metadata`, `trajectory_meta`, etc.), so conversation steps and historical per-request generation/token metadata (`gen_metadata`) remain compatible. Choose either approach:
+
+- **Option A — On-demand automatic import (recommended):**
+  - Keep `<GEMINI_HOME>/antigravity-acp/conversations/` (both `.db` and `.meta`) and `<GEMINI_HOME>/antigravity-acp/brain/` in place.
+  - Whenever Paseo resumes a legacy session via `session/load`, `1.5.29` automatically imports that session into `<GEMINI_HOME>/antigravity-cli/conversations/` and updates `conversation_summaries.db`.
+- **Option B — One-shot full migration (before removing `<GEMINI_HOME>/antigravity-acp/`):**
+  - Close all active v2 sessions for the account first.
+  - Run the non-destructive Node 24+ script below to flush any SQLite WAL journals (`PRAGMA wal_checkpoint(TRUNCATE)`) so recent turns in `.db-wal` are preserved, verify integrity (`PRAGMA quick_check`), copy missing `.db` files, and merge `brain/` artifacts into `antigravity-cli/`:
+
+```bash
+GEMINI_HOME="$HOME/.paseo-agy-acp/my-account" node -e '
+const fs = require("node:fs");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+
+const home = process.env.GEMINI_HOME;
+const oldConv = path.join(home, "antigravity-acp", "conversations");
+const newConv = path.join(home, "antigravity-cli", "conversations");
+const oldBrain = path.join(home, "antigravity-acp", "brain");
+const newBrain = path.join(home, "antigravity-cli", "brain");
+
+fs.mkdirSync(newConv, { recursive: true });
+fs.mkdirSync(newBrain, { recursive: true });
+
+for (const file of fs.readdirSync(oldConv).filter(f => f.endsWith(".db"))) {
+  const src = path.join(oldConv, file);
+  const dst = path.join(newConv, file);
+  if (fs.existsSync(dst)) continue;
+  const db = new DatabaseSync(src);
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  if (db.prepare("PRAGMA quick_check;").get().quick_check !== "ok") {
+    db.close();
+    throw new Error(`Integrity check failed: ${src}`);
+  }
+  db.close();
+  const tmp = `${dst}.migrating`;
+  fs.copyFileSync(src, tmp);
+  fs.renameSync(tmp, dst);
+}
+
+if (fs.existsSync(oldBrain)) {
+  for (const entry of fs.readdirSync(oldBrain, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const srcDir = path.join(oldBrain, entry.name);
+    const dstDir = path.join(newBrain, entry.name);
+    if (!fs.existsSync(dstDir)) {
+      fs.cpSync(srcDir, dstDir, { recursive: true });
+      continue;
+    }
+    for (const child of fs.readdirSync(srcDir)) {
+      const dstChild = path.join(dstDir, child);
+      if (!fs.existsSync(dstChild)) {
+        fs.cpSync(path.join(srcDir, child), dstChild, { recursive: true });
+      }
+    }
+  }
+}
+console.log("Migration complete.");
+'
+```
+
+  - Start any v3 session (or run `paseo provider diagnostic <provider-id>`) so `1.5.29` reconciles `conversation_summaries.db`. Manually migrated sessions use the v3 provider's active permission mode instead of legacy `.meta` mode hints. Once verified, you can safely delete `<GEMINI_HOME>/antigravity-acp/`.
 
 ### Set a separate proxy for Pro and Max
 

@@ -370,8 +370,77 @@ paseo reload --json
    - 旧版 `$GEMINI_HOME/antigravity-acp/config.json` 不再被读取；若把 `disableSubagents` 写入新的 `<GEMINI_HOME>/paseo-agy-acp.json`，适配器会快速失败并给出明确迁移报错——请改用自定义 `--agent` 或 `<GEMINI_HOME>/paseo-agy-acp.json` 的原生 `1.5.29` 选项。
 4. **账号额度命令（`--usage` 已退役）：**
    - v3 调用 `paseo-agy-acp --usage` 会输出迁移提示并退出 1；会话上下文占用请看 Paseo 原生 `usage_update`，账号剩余额度请以 Google 官方界面为准。
-5. **用 `--doctor` 逐账号审计后再重载 Paseo：**
+5. **保留或迁移 v2 历史会话（可选）：**
+   - 删除 `<GEMINI_HOME>/antigravity-acp/` 前，请先参考下文 **迁移 v2 历史会话**。
+6. **用 `--doctor` 逐账号审计后再重载 Paseo：**
    - 为每个 Provider 运行 `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor`，确认 `ready: true`、`kernel.checksumVerified: true`、`isolation.isolated: true`、`isolation.keyringIsolated: true`、`isolation.oauthTokenPresent: true`、`isolation.oauthTokenPermissionsOk: true`、`isolation.mcpConfigPermissionsOk: true`，最后执行 `paseo reload --json`。
+
+#### 迁移 v2 历史会话
+
+v2 将历史会话存放在 `<GEMINI_HOME>/antigravity-acp/conversations/`（`.db` + `.meta`）与 `<GEMINI_HOME>/antigravity-acp/brain/`；v3（`antigravity-cli 1.5.29`）改存在 `<GEMINI_HOME>/antigravity-cli/conversations/`（`.db`）与 `<GEMINI_HOME>/antigravity-cli/brain/`，并统一通过 `<GEMINI_HOME>/antigravity-cli/conversation_summaries.db` 建立索引。
+
+两者的单会话 SQLite 7 张表结构完全一致（`steps`、`gen_metadata`、`trajectory_meta` 等），因此对话历史与每次请求的模型生成 / Token 消耗元数据（`gen_metadata`）均可直接兼容。可按需二选一：
+
+- **方案 A — 按需自动导入（推荐）：**
+  - 原位保留 `<GEMINI_HOME>/antigravity-acp/conversations/`（`.db` 与 `.meta`）以及 `<GEMINI_HOME>/antigravity-acp/brain/`。
+  - 当 Paseo 通过 `session/load` 恢复任意一条旧会话时，`1.5.29` 内核会自动将其导入 `<GEMINI_HOME>/antigravity-cli/conversations/` 并更新 `conversation_summaries.db`。
+- **方案 B — 一次性全量迁入（适合准备清理 `<GEMINI_HOME>/antigravity-acp/` 时）：**
+  - 先关闭该账号所有仍在运行的 v2 会话。
+  - 运行下方无损脚本（需 Node 24+）：先对旧库执行 `PRAGMA wal_checkpoint(TRUNCATE)` 将 `.db-wal` 中的最近轮次落盘并做 `PRAGMA quick_check` 完整性校验，再拷贝目标目录尚不存在的 `.db` 并合并 `brain/` 目录：
+
+```bash
+GEMINI_HOME="$HOME/.paseo-agy-acp/my-account" node -e '
+const fs = require("node:fs");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+
+const home = process.env.GEMINI_HOME;
+const oldConv = path.join(home, "antigravity-acp", "conversations");
+const newConv = path.join(home, "antigravity-cli", "conversations");
+const oldBrain = path.join(home, "antigravity-acp", "brain");
+const newBrain = path.join(home, "antigravity-cli", "brain");
+
+fs.mkdirSync(newConv, { recursive: true });
+fs.mkdirSync(newBrain, { recursive: true });
+
+for (const file of fs.readdirSync(oldConv).filter(f => f.endsWith(".db"))) {
+  const src = path.join(oldConv, file);
+  const dst = path.join(newConv, file);
+  if (fs.existsSync(dst)) continue;
+  const db = new DatabaseSync(src);
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  if (db.prepare("PRAGMA quick_check;").get().quick_check !== "ok") {
+    db.close();
+    throw new Error(`Integrity check failed: ${src}`);
+  }
+  db.close();
+  const tmp = `${dst}.migrating`;
+  fs.copyFileSync(src, tmp);
+  fs.renameSync(tmp, dst);
+}
+
+if (fs.existsSync(oldBrain)) {
+  for (const entry of fs.readdirSync(oldBrain, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const srcDir = path.join(oldBrain, entry.name);
+    const dstDir = path.join(newBrain, entry.name);
+    if (!fs.existsSync(dstDir)) {
+      fs.cpSync(srcDir, dstDir, { recursive: true });
+      continue;
+    }
+    for (const child of fs.readdirSync(srcDir)) {
+      const dstChild = path.join(dstDir, child);
+      if (!fs.existsSync(dstChild)) {
+        fs.cpSync(path.join(srcDir, child), dstChild, { recursive: true });
+      }
+    }
+  }
+}
+console.log("Migration complete.");
+'
+```
+
+  - 随后启动一次任意 v3 会话（或执行 `paseo provider diagnostic <provider-id>`），`1.5.29` 会自动重建 `conversation_summaries.db` 索引。手动迁入的旧会话不再读取旧 `.meta` 模式字段，恢复时将使用当前 v3 Provider 的权限模式；确认无误后即可安全删除 `<GEMINI_HOME>/antigravity-acp/`。
 
 ### 给 Pro 和 Max 分别设置代理
 
