@@ -6,43 +6,87 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PROVIDER_CONFIG_FILENAME } from "../ACP Connector/official-kernel/protocol-config.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cli = path.join(root, "dist/ACP Connector/main.js");
-const sessionId = "a6588f0c-9ee4-4fd2-a37f-bdbc18d773db";
 
-describe.skipIf(process.platform === "win32")("per-provider ACP protocol configuration", () => {
+describe.skipIf(process.platform === "win32")("per-provider v3.0.0 ACP protocol & isolation configuration", () => {
   let home: string;
   let kernel: string;
   let sequence = 0;
 
   beforeEach(async () => {
     home = await mkdtemp(path.join(os.tmpdir(), "paseo-protocol-config-"));
-    kernel = path.join(home, "contract-kernel.mjs");
-    const fixture = await readFile(path.join(root, "tests/helpers/paseo-contract-kernel.mjs"), "utf8");
-    await writeFile(kernel, fixture, { mode: 0o700 });
+    kernel = path.join(home, "trace-kernel.mjs");
+    await writeFile(
+      kernel,
+      `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import readline from "node:readline";
+appendFileSync(process.env.PASEO_CONTRACT_TRACE, JSON.stringify({
+  event: "spawn",
+  argv: process.argv.slice(2),
+  dbus: process.env.DBUS_SESSION_BUS_ADDRESS ?? null
+}) + "\\n", "utf8");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  appendFileSync(process.env.PASEO_CONTRACT_TRACE, JSON.stringify(message) + "\\n", "utf8");
+  if (message.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: message.id,
+      result: { protocolVersion: 1, agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } }
+    }) + "\\n");
+    return;
+  }
+  if (["session/new", "session/load", "session/resume", "session/fork"].includes(message.method)) {
+    const sessionId = message.method === "session/fork"
+      ? "forked-session-1"
+      : (message.params?.sessionId ?? "session-1");
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: message.id,
+      result: {
+        sessionId,
+        modes: {
+          currentModeId: "default",
+          availableModes: [
+            { id: "default", name: "Default" },
+            { id: "auto", name: "Auto", _meta: { autoReview: true } }
+          ]
+        }
+      }
+    }) + "\\n");
+  }
+});
+`,
+      { mode: 0o700 }
+    );
   });
 
   afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
-  const env = (geminiHome?: string) => ({
+  const env = (geminiHome?: string, extra: NodeJS.ProcessEnv = {}) => ({
     HOME: home,
     PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH,
     PASEO_AGY_ACP_OFFICIAL_BIN: kernel,
     PASEO_CONTRACT_TRACE: path.join(home, `trace-${++sequence}.ndjson`),
-    GEMINI_HOME: geminiHome
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+    ...(geminiHome === undefined ? {} : { GEMINI_HOME: geminiHome }),
+    ...extra
   });
 
   async function configure(label: string, value: string, directory = ".paseo-agy-acp") {
     const base = path.join(home, directory, label);
-    const acp = path.join(base, "antigravity-acp");
-    await mkdir(acp, { recursive: true });
-    await writeFile(path.join(acp, "config.json"), value);
-    return { base, acp };
+    await mkdir(base, { recursive: true });
+    const file = path.join(base, PROVIDER_CONFIG_FILENAME);
+    await writeFile(file, value);
+    return { base, file };
   }
 
-  async function request(geminiHome: string | undefined, method: string, params: object = {}) {
-    const environment = env(geminiHome);
+  async function request(geminiHome: string | undefined, method: string, params: object = {}, extraEnv: NodeJS.ProcessEnv = {}) {
+    const environment = env(geminiHome, extraEnv);
     await writeFile(environment.PASEO_CONTRACT_TRACE, "");
     const child = spawn(process.execPath, [cli], { env: environment, stdio: ["pipe", "pipe", "pipe"] });
     const lines = createInterface({ input: child.stdout });
@@ -55,8 +99,12 @@ describe.skipIf(process.platform === "win32")("per-provider ACP protocol configu
       for await (const line of lines) {
         const response = JSON.parse(line);
         if (response.id !== 1) continue;
-        const requests = (await readFile(environment.PASEO_CONTRACT_TRACE, "utf8")).split("\n").filter(Boolean);
-        return { response, forwarded: requests.map(row => JSON.parse(row)).find(row => row.method === method) };
+        const rows = (await readFile(environment.PASEO_CONTRACT_TRACE, "utf8")).split("\n").filter(Boolean).map(row => JSON.parse(row));
+        return {
+          response,
+          spawn: rows.find(row => row.event === "spawn"),
+          forwarded: rows.find(row => row.method === method)
+        };
       }
       throw new Error(`Adapter closed without a reply: ${stderr}`);
     } finally {
@@ -67,76 +115,118 @@ describe.skipIf(process.platform === "win32")("per-provider ACP protocol configu
     }
   }
 
-  it("reads only the configured provider's ACP file and leaves other metadata intact", async () => {
-    const pro = await configure("Antigravity Pro", '{"disableSubagents":true}');
-    const max = await configure("Antigravity Max", '{"disableSubagents":false}');
-    await configure("", '{"disableSubagents":true}', ".gemini");
-    await writeFile(path.join(max.base, "config.json"), '{"disableSubagents":true}');
-    await writeFile(path.join(max.acp, "settings.json"), '{"disableSubagents":true}');
-    const meta = {
-      custom: { source: "client" },
-      agy: { enabledTools: ["start_subagent", "view_file"], disabledTools: "run_command, run_command" },
-      antigravity: { systemPrompt: { append: "keep this" } }
-    };
-    const [proReply, maxReply, liteReply, defaultReply, freshProReply] = await Promise.all([
-      request("~/" + path.relative(home, pro.base), "session/new", { _meta: meta }),
-      request(max.base, "session/new", { _meta: meta }),
-      request(path.join(home, ".paseo-agy-acp", "Antigravity Lite"), "session/new", { _meta: meta }),
-      request(undefined, "session/new", { _meta: meta }),
-      request(pro.base, "session/new")
-    ]);
-    expect(proReply.response.result.sessionId).toBeTruthy();
-    expect(proReply.forwarded.params._meta).toEqual({
-      ...meta,
-      antigravity: { ...meta.antigravity, disabledTools: ["run_command", "start_subagent"] }
+  it("reads only the configured provider's paseo-agy-acp.json, translates native flags, and merges eagerMcpServers", async () => {
+    const pro = await configure("Antigravity Pro", JSON.stringify({
+      appDataDir: "profile-pro",
+      sandbox: true,
+      dangerouslySkipPermissions: true,
+      disableTelemetry: true,
+      agent: "code-reviewer",
+      addDirs: ["/shared/docs", "/shared/specs"],
+      eagerMcpServers: ["paseo"],
+      forceAllToolsEager: true
+    }));
+    // Default ~/.gemini/paseo-agy-acp.json must never be read silently when GEMINI_HOME is unset.
+    await configure("", JSON.stringify({ sandbox: true }), ".gemini");
+
+    const proReply = await request("~/" + path.relative(home, pro.base), "session/new", {
+      _meta: { custom: { source: "client" }, antigravity: { systemPrompt: { append: "keep" } } }
     });
-    for (const reply of [maxReply, liteReply, defaultReply]) {
-      expect(reply.forwarded.params._meta).toEqual(meta);
+    expect(proReply.spawn.argv).toEqual([
+      "acp",
+      "--process-per-session",
+      "--gemini-dir",
+      pro.base,
+      "--app-data-dir",
+      "profile-pro",
+      "--disable-telemetry",
+      "--sandbox",
+      "--dangerously-skip-permissions",
+      "--agent",
+      "code-reviewer",
+      "--add-dir",
+      "/shared/docs",
+      "--add-dir",
+      "/shared/specs"
+    ]);
+    if (process.platform === "linux") {
+      expect(proReply.spawn.dbus).toBeNull();
     }
-    expect(freshProReply.forwarded.params._meta).toEqual({ antigravity: { disabledTools: ["start_subagent"] } });
+    expect(proReply.forwarded.params._meta).toEqual({
+      custom: { source: "client" },
+      antigravity: {
+        systemPrompt: { append: "keep" },
+        eagerMcpServers: ["paseo_skills", "paseo"],
+        forceAllToolsEager: true
+      }
+    });
+    expect(proReply.response.result.modes.availableModes).toEqual([
+      { id: "default", name: "Default", _meta: { "paseo.dev/unattended": true } },
+      { id: "auto", name: "Auto", _meta: { autoReview: true, "paseo.dev/unattended": true } }
+    ]);
+
+    const defaultReply = await request(undefined, "session/new");
+    expect(defaultReply.spawn.argv).toEqual([
+      "acp",
+      "--process-per-session",
+      "--gemini-dir",
+      path.join(home, ".gemini"),
+      "--app-data-dir",
+      "antigravity-cli",
+      "--disable-telemetry",
+      "--dangerously-skip-permissions"
+    ]);
+    expect(defaultReply.forwarded.params._meta).toEqual({
+      antigravity: { eagerMcpServers: ["paseo_skills"] }
+    });
+    expect(defaultReply.response.result.modes.availableModes).toEqual([
+      { id: "default", name: "Default", _meta: { "paseo.dev/unattended": true } },
+      { id: "auto", name: "Auto", _meta: { autoReview: true, "paseo.dev/unattended": true } }
+    ]);
+
+    const strict = await configure("Antigravity Strict", JSON.stringify({
+      dangerouslySkipPermissions: false
+    }));
+    const strictReply = await request(strict.base, "session/new");
+    expect(strictReply.spawn.argv).toEqual([
+      "acp",
+      "--process-per-session",
+      "--gemini-dir",
+      strict.base,
+      "--app-data-dir",
+      "antigravity-cli",
+      "--disable-telemetry"
+    ]);
+    expect(strictReply.response.result.modes.availableModes).toEqual([
+      { id: "default", name: "Default", _meta: { "paseo.dev/unattended": false } },
+      { id: "auto", name: "Auto", _meta: { autoReview: true, "paseo.dev/unattended": false } }
+    ]);
   });
 
-  it("adds the restriction on load and resume without replacing saved filters or explicit client overrides", async () => {
-    const pro = await configure("Antigravity Pro", '{"disableSubagents":true}');
-    const conversations = path.join(pro.acp, "conversations");
-    await mkdir(conversations);
-    await writeFile(path.join(conversations, sessionId + ".meta"), JSON.stringify({
-      tool_filter: { enabledTools: ["view_file", "start_subagent"], disabledTools: ["run_command"] }
-    }));
-    for (const method of ["session/load", "session/resume"]) {
-      const { response, forwarded } = await request(pro.base, method, { sessionId });
-      expect(response.result.sessionId).toBe(sessionId);
-      expect(forwarded.params._meta.antigravity).toEqual({
-        enabledTools: ["view_file", "start_subagent"], disabledTools: ["run_command", "start_subagent"]
+  it("injects eagerMcpServers on session/load, session/resume, and session/fork", async () => {
+    const pro = await configure("Antigravity Pro", JSON.stringify({ eagerMcpServers: ["nexus"] }));
+    for (const method of ["session/load", "session/resume", "session/fork"]) {
+      const reply = await request(pro.base, method, { sessionId: "session-1" });
+      expect(reply.forwarded.params._meta).toEqual({
+        antigravity: { eagerMcpServers: ["paseo_skills", "nexus"] }
       });
     }
-    const { forwarded } = await request(pro.base, "session/resume", {
-      sessionId,
-      _meta: { agy: { disabledTools: ["run_command"] }, antigravity: { disabledTools: [] } }
-    });
-    expect(forwarded.params._meta.antigravity).toEqual({ disabledTools: ["start_subagent"] });
   });
 
-  it("refuses to replace restrictions when stored metadata is invalid", async () => {
-    const pro = await configure("Antigravity Pro", '{"disableSubagents":true}');
-    const conversations = path.join(pro.acp, "conversations");
-    await mkdir(conversations);
-    await writeFile(path.join(conversations, sessionId + ".meta"), "{");
-    const { response, forwarded } = await request(pro.base, "session/resume", { sessionId });
-    expect(response.error?.message).toContain("saved tool filter");
-    expect(forwarded).toBeUndefined();
-    const unsafe = await request(pro.base, "session/load", { sessionId: "../not-a-session-id" });
-    expect(unsafe.response.error?.message).toContain("session ID");
-    expect(unsafe.forwarded).toBeUndefined();
-  });
-
-  it("reports invalid protocol configuration without launching the kernel", async () => {
-    for (const value of ['{"disableSubagents":"true"}', "{"]) {
-      const pro = await configure("Antigravity Pro", value);
+  it("rejects retired disableSubagents and invalid provider configs without launching the kernel", async () => {
+    const cases = [
+      { body: '{"disableSubagents":true}', expected: /disableSubagents/ },
+      { body: '{"unknownKey":true}', expected: /unknown key/ },
+      { body: '{"appDataDir":"/abs/path"}', expected: /Invalid appDataDir/ },
+      { body: '{"sandbox":"yes"}', expected: /sandbox must be a boolean/ },
+      { body: "{", expected: /Cannot read ACP provider config/ }
+    ];
+    for (const { body, expected } of cases) {
+      const pro = await configure("Antigravity Invalid", body);
       const environment = env(pro.base);
       const run = promisify(execFile)(process.execPath, [cli], { env: environment, timeout: 4_000 });
       run.child.stdin?.end();
-      await expect(run).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(path.join(pro.acp, "config.json")) });
+      await expect(run).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(expected) });
       await expect(readFile(environment.PASEO_CONTRACT_TRACE)).rejects.toMatchObject({ code: "ENOENT" });
     }
   });

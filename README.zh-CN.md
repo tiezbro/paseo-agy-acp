@@ -9,115 +9,228 @@
 
 [English](./README.md) | [中文](./README.zh-CN.md) | [Changelog](./CHANGELOG.md)
 
-`paseo-agy-acp` 把 Google 独立的 Antigravity ACP 内核接入 Paseo，无需改动 Paseo 本体。[最新稳定版（`2.13.0`）](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v2.13.0)锁定 [Google 官方 `agy_acp_server` `1.5.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v2.13.0/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L18)；在 Linux x86_64 上使用托管安装时，还会附带兼容运行层。
+`paseo-agy-acp` 将 Google 官方 Antigravity ACP 内核（`antigravity-cli`）接入 Paseo，提供**强制四重多账号防关联隔离**、**`--doctor` 一键完整性与安全审计**，且**无需改动 Paseo 本体**。[最新大版本（`3.0.0`）](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v3.0.0)全 6 平台锁定 [ACP Registry 官方 `antigravity-acp` `1.5.29`](https://github.com/tiezbro/paseo-agy-acp/blob/v3.0.0/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L16) SHA-256 校验单文件 Go 二进制——无 Python 运行时、无 `.par` 热补丁、零运行时 npm 依赖。
 
 <!-- readme:positioning -->
 <a name="产品定位"></a>
 
 ## 定位与职责
 
-在 Paseo 中选择 **Antigravity Pro** 即可启动 `paseo-agy-acp`，它与 Paseo 内置的 **Antigravity**（`antigravity`）互不冲突。两者底层不同：内置 Provider 调用主机上的 `agy` CLI，而 `paseo-agy-acp` 直接拉起独立的 `agy_acp_server` 内核。
+在 Paseo 中选择 **Antigravity Pro** 即可启动 `paseo-agy-acp`，它与 Paseo 内置的 **Antigravity**（`antigravity`）互不冲突。内置 Provider 调用宿主机 `PATH` 上的 `agy` CLI；`paseo-agy-acp` 始终按 SHA-256 校验下载并运行独立托管的锁定版本 `1.5.29`（`~/.local/opt/antigravity-cli-1.5.29/`），并强制执行按账号隔离。
 
-Google 内核负责账号认证、模型、工具、重试和会话历史。适配器把 Paseo 的工作目录、背景说明和技能传给内核，再把回复、权限请求和错误传回 Paseo。本项目由社区维护，Google 内核需单独下载。
+Google 官方 `1.5.29` 内核负责认证、模型目录、思考档位、工具、沙箱、重试、`usage_update` 上下文统计及会话历史。适配器负责强制四重多账号防关联隔离、开箱默认开启无人值守 `--dangerously-skip-permissions`（支持按账号关闭），传递工作目录、原生系统背景说明、急加载本地技能与 MCP 桥接，并零改写透传回复、`session/fork` 与错误。本项目由社区维护，Google 官方二进制按需单独下载。
 
-### 在 Paseo 里多开 Antigravity
+### 核心亮点：强制四重多账号防关联隔离 + `--doctor` 一键审计
 
-如果你有多个 Antigravity 订阅账号，可以在同一个 Paseo 里同时开会话。比如用 Pro 账号写代码，同时用 Max 账号做评审。新建会话时选对应账号的 Provider，不用退出再登录。
+在同一台主机上多开多个 Antigravity 订阅账号（如 Pro + Max）时，如果进程共用 `~/.gemini`、系统桌面 Keyring、`installation_id` 或出口 IP，极易发生凭据覆盖、串号或关联风险。自 `3.0.0` 起，每次 ACP 运行与 `--login` 都**强制启用四重不可绕过的隔离机制**：
 
-适配器和 Google 内核只需安装一次，按账号分别注册成独立 Provider 即可。Paseo 启动 agent 时会传入该 Provider 自己的 `GEMINI_HOME`，把登录凭据、配置和会话历史隔开存放。
+| 隔离层级 | 强制执行机制 | 防范的风险 |
+| --- | --- | --- |
+| **1. 目录与遥测隔离** | 始终将 `GEMINI_HOME` 映射为 `--gemini-dir <abs>` + 经校验的相对单段 `--app-data-dir`（默认 `antigravity-cli`），并默认附加 `--disable-telemetry`。 | 杜绝多账号共享 `~/.gemini`、会话数据库、缓存或遥测关联。 |
+| **2. 独立设备指纹与权限收紧** | 在 POSIX 上以 `0700` 权限初始化 `<GEMINI_HOME>` 与 `<GEMINI_HOME>/<appDataDir>`，绝不复制宿主机状态；启动时自动将已有 `mcp_config.json` 收紧为 `0600`。 | 确保每个账号独立生成各自的 `installation_id` / `installation_uuid`，保护 MCP 敏感配置。 |
+| **3. 桌面 Keyring 隔离** | 在内核与 `--login` 子进程中彻底剥离 Linux 桌面 Keyring 环境变量（`DBUS_SESSION_BUS_ADDRESS`、`GNOME_KEYRING_CONTROL`、`GNOME_KEYRING_PID`、`KWALLET_FOLDER`）。 | 强制 OAuth 凭据严格落在 `<GEMINI_HOME>/<appDataDir>/antigravity-oauth-token`（`0600`），避免写入共享 SecretService / KWallet 导致多账号串号。 |
+| **4. 独立出口代理** | 按 Provider 配置 `PASEO_AGY_ACP_PROXY_URL`，为内核与 `--login` 注入 `HTTP_PROXY` / `HTTPS_PROXY` 并保留 `localhost,127.0.0.1,::1` 直连本地 MCP，可用 `--check-egress` 核验出口 IP。 | 隔离各账号的外部网络出口，同时保证本机回环 MCP 通信不中断。 |
+
+```mermaid
+flowchart TB
+  Paseo["Paseo Daemon"]
+
+  subgraph HostShared["宿主机共享状态（完全不触碰）"]
+    HostGemini["宿主机 ~/.gemini"]
+    HostKeyring["Linux SecretService / KWallet"]
+  end
+
+  subgraph AccountA["实例 1：Antigravity Pro"]
+    A1["L1 目录与遥测：--gemini-dir Pro, --app-data-dir, --disable-telemetry"]
+    A2["L2 指纹与权限：0700 目录, 独立 installation_id, 0600 mcp_config.json"]
+    A3["L3 Keyring 剥离：清除 DBUS/GNOME/KWALLET -> oauth-token 0600"]
+    A4["L4 独立出口：代理 A + NO_PROXY 回环直连"]
+    A1 --> A2 --> A3 --> A4
+  end
+
+  subgraph AccountB["实例 2：Antigravity Max"]
+    B1["L1 目录与遥测：--gemini-dir Max, --app-data-dir, --disable-telemetry"]
+    B2["L2 指纹与权限：0700 目录, 独立 installation_id, 0600 mcp_config.json"]
+    B3["L3 Keyring 剥离：清除 DBUS/GNOME/KWALLET -> oauth-token 0600"]
+    B4["L4 独立出口：代理 B + NO_PROXY 回环直连"]
+    B1 --> B2 --> B3 --> B4
+  end
+
+  Doctor["paseo-agy-acp --doctor（SHA-256 + 四重隔离审计）"]
+  Google["Google Antigravity 服务"]
+
+  Paseo --> A1
+  Paseo --> B1
+  A4 --> Google
+  B4 --> Google
+  A3 -. "彻底隔离" .- HostKeyring
+  B3 -. "彻底隔离" .- HostKeyring
+  A1 -. "彻底隔离" .- HostGemini
+  B1 -. "彻底隔离" .- HostGemini
+  Doctor -. "按 GEMINI_HOME 逐账号审计" .-> AccountA
+  Doctor -. "按 GEMINI_HOME 逐账号审计" .-> AccountB
+```
+
+随时运行 `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor` 即可完成**一键完整性与隔离审计**：核验托管 `1.5.29` 二进制 SHA-256 收据（`checksumVerified: true`）、确认四重隔离生效（`isolation.isolated: true`、`keyringIsolated: true`、`disableTelemetry: true`）、检查 `installation_id` 是否已生成，并审计非空 `config/mcp_config.json` 的 `0600` 权限（`mcpConfigPermissionsOk: true`）。
 
 ![Paseo 列表中 Antigravity Pro 与 Antigravity Max 分别注册为独立 Provider](./docs/images/paseo-antigravity-pro-max.png)
 
-每个实例都通过 Google 的独立 ACP 内核登录。会话始终使用启动时选定的账号，模型请求无需经过反向代理。各用自己的目录，可以减少用错登录凭据或会话的风险。各账号能用什么、有哪些限制，仍由 Google 决定。配置方法见[双实例示例](#provider-instance-setup)。
+会话始终绑定启动时选定的账号，模型请求无需经过反向代理。各账号能力与额度限制仍由 Google 决定。配置方法见[双实例示例](#provider-instance-setup)。
 
 <!-- readme:value -->
-## 为什么用 paseo-agy-acp
+## v3.0.0 新增可用功能总览
 
-适配器直接沿用官方 1.5.2 内核的模式、重试和取消机制，并保持真实客户端身份；内核已有的规则文件、路径策略、企业配额显示和许可证区域继续由内核执行。在 Linux x86_64 的托管运行环境中，兼容层会补回账号实际提供的受支持模型、通过工具暴露技能并观察内核事件。
+自 `3.0.0` 起，`paseo-agy-acp` 直接驱动官方 `1.5.29` 单文件 Go CLI（`antigravity acp --process-per-session`），彻底去除 `.par` 补丁与协议改写，提供以下完整能力：
 
-日常使用中的主要区别：
-
-- 直接连接官方独立 ACP 内核，与本机另装的 `agy` CLI 分开运行。
-- 在 Linux x86_64 托管运行环境中，可以在当前轮次继续执行时显示内核安排的重试或观测到的 HTTP 503。
-- `max_tokens`、`max_turn_requests` 和 `refusal` 会明确显示为失败，不再看起来像正常结束。
-- 保留具体模型选项；托管兼容层通过技能工具提供内置技能，不会自动往工作区里写入技能文件。
+- **强制四重多账号防关联隔离 + `--doctor` 审计：** 目录/遥测隔离、`0700` 独立 `installation_id`、剥离 Linux 桌面 Keyring、独立代理出口、二进制 SHA-256 收据核验以及 `mcp_config.json` `0600` 权限检查与启动自动收紧。
+- **全 6 平台锁定单文件 Go 内核（`1.5.29`）：** 支持 Linux（`x64`、`arm64`）、macOS（`x64`、`arm64`）、Windows（`x64`、`arm64`）托管安装至 `~/.local/opt/antigravity-cli-1.5.29/`，数秒完成准备，不受宿主机 `agy` 升级漂移影响。
+- **开箱默认开启 `dangerouslySkipPermissions: true`：** 安装即自动附带 `--dangerously-skip-permissions` 并将模式标注为 `"paseo.dev/unattended": true`，无需手动建配置文件；如需为某个账号开启交互审批，只需在该账号的 `<GEMINI_HOME>/paseo-agy-acp.json` 中显式写入 `{ "dangerouslySkipPermissions": false }`。
+- **原生 `session/fork` 会话分叉：** 完整支持 ACP 会话分叉，自动继承父会话工作目录并为分叉会话签发独立的只读 `paseo_skills` MCP 令牌。
+- **原生上下文与 Token 用量透传（`usage_update`）：** 零改写透传 `1.5.29` 原生 `usage_update` 通知，直接接入 Paseo 0.18.1+ 会话上下文显示。
+- **原生 `1.5.29` 模式、思考档位与多模态透传：** 原生支持 `default`、`accept-edits`、`plan`、`auto` 模式并保留 `_meta.autoReview`（兼容旧 `auto_edit` / `yolo` 别名），原样透传原生模型/思考档位目录及 `image` / `audio` / `embeddedContext` 能力。
+- **默认原生系统提示词追加（`systemPrompt.append`）：** 开会话时默认走 `_meta.antigravity.systemPrompt.append`，不再把 daemon 说明拼在每条用户消息前（如需回退可设 `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT=0` 或 `nativeSystemContext: false`）。
+- **技能与 MCP 工具急加载（Eager Loading）：** `paseo_skills` 的 `list_skills` / `read_skill` 声明 `antigravity/alwaysLoad: true` 并自动注入 `eagerMcpServers`，同时支持在配置中指定其他急加载 MCP 服务或开启 `forceAllToolsEager`。
+- **声明式按 Provider 配置文件（`<GEMINI_HOME>/paseo-agy-acp.json`）：** 支持按账号独立配置 `dangerouslySkipPermissions`、`sandbox`、`disableTelemetry`、`addDirs`、`agent`、`appDataDir`、`eagerMcpServers`、`forceAllToolsEager` 与 `nativeSystemContext`，严格校验未知字段并快速失败。
+- **无头主机友好的原生 `antigravity acp --login`：** 采用 Google 授权码粘贴流程，在无桌面/远程主机上无需转发 `localhost` 回调端口，并全程套用四重隔离与代理配置。
+- **严格的结果保护与 POSIX 进程组清理：** 将 `max_tokens`、`max_turn_requests`、`refusal` 与空白结束转为明确 ACP 错误；超时或退出时清理整个独立 POSIX 进程组，防止 `--process-per-session` worker 进程泄漏。
 
 ### 能力对比
 
 #### 能力表基线
 
-- **Paseo 内置 Antigravity：** [Paseo `0.18.1`](https://github.com/getpaseo/paseo/releases/tag/v0.18.1) + [Google Antigravity CLI（`agy`）`1.5.18`](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.18)，通过 `agy acp` 启动。
-- **Antigravity Pro：** 同一个 Paseo `0.18.1` + [`paseo-agy-acp` `2.11.1`](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v2.11.1) 及同版本 `2.11.1` 配套插件 + Google 官方独立 ACP 内核 `1.5.2`（`agy_acp_server`）。
+- **Paseo 内置 Antigravity：** [Paseo `0.18.1`](https://github.com/getpaseo/paseo/releases/tag/v0.18.1) + 宿主机 `agy` CLI（`agy acp`）。
+- **Antigravity Pro（`3.0.0`）：** Paseo `0.18.1` + [`paseo-agy-acp` `3.0.0`](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v3.0.0) + 锁定的官方 ACP Registry 内核 `antigravity-cli` `1.5.29`（`antigravity acp --process-per-session`）。
 
-`agy` 和 `agy_acp_server` 是 Google 分开发布的两套程序，版本号各自独立。Linux x86_64 托管兼容层的行为在表中单独标明。对照基于发布源码、官方文档和所附验收记录，不代表同一账号的全项实测。
+下表列出 `3.0.0` 的**全部能力项**，并把 **Paseo 内置 Antigravity 没有、Antigravity Pro 独有**的能力单独逐项列出：
 
-| 能力点 | Paseo 内置 Antigravity | Antigravity Pro（paseo-agy-acp） |
-| --- | --- | --- |
-| 启动与安装 | Provider 随 Paseo 提供，调用另装的官方 `agy acp`；Paseo 0.18.1 要求 CLI 至少为 1.5.1。 | Paseo 启动适配器，再启动独立的 `agy_acp_server`。支持 `--doctor`、托管准备和指定内核路径。适配器、插件、内核分别维护。 |
-| Google 登录与数据 | 复用 CLI 登录，SSH 和非 SSH 环境可能读取不同的凭据。 | `--login` 为独立内核办理个人 OAuth。凭据和会话与 CLI 分开，默认在 `~/.gemini/antigravity-acp`。 |
-| 无人值守认证 | Paseo 文档建议定时或无人值守运行使用 API Key 或 Agent Platform。 | 自带 `--login` 只办理个人 OAuth；等价的 API Key 或 Agent Platform 配置未在此验证。权限模式不会改变 Google 的账号规则。 |
-| 模型目录 | 使用已登录账号经 `agy` 在 ACP 中公布的模型。 | 使用独立内核的目录。Linux x86_64 托管兼容层补回账号实际提供的受支持 Claude/GPT 条目，保留上游禁用检查。没有同账号实测两边的目录差异。 |
-| 模型缓存与刷新 | 在 0.18.1 中，Paseo 重启后可复用目录缓存，按需刷新，不做后台轮询。 | 0.18.1 上的配套插件使用同一 ACP SDK 的按需目录策略。 |
-| 思考档位 | 分别探测各模型公布的档位，不把默认模型的档位套给其他模型。 | 透传原生档位，包括模型实际提供的 Extra High。配套插件未启用内置版的逐模型目录探测。 |
-| 分组显示与固定档模型 | 使用 SDK 的模型与思考档控件；模型没有公布档位时，可能不显示档位选项。 | 协议回包保留分组 `configOptions`，但 0.18.1 的插件 SDK 会展开选项。固定档显示逻辑只识别 `Paseo`，0.18.1 插件宿主发送的是 `paseo`，所以该接法不触发；该逻辑本身也不改变真实思考档。 |
-| 权限模式 | 提供 CLI 原生模式，包括 Default、Accept edits、Plan，以及 Paseo 默认的 Full access；后者可对符合条件的请求代选 Allow once，CLI 策略仍生效。 | 内核提供 Default、Auto Edit 和 YOLO。YOLO 是内核模式，`/plan` 是命令，两者都不等于内置版的 Full access。 |
-| 工具审批与取消问答 | 把工具审批交给 Paseo；停止一轮时清理尚未作答的审批。 | 转交内核的权限选项。1.5.2 负责取消未作答的请求；如果选择题仍发给客户端，YOLO 本身不会代答。未验证原生问答表单是否等价。 |
-| 工作区信任与钩子 | 有通用 ACP 权限接口；未单独验证工作区信任和钩子流程。 | 内核信任请求可走普通权限通道；未单独验证 Paseo 0.18.1 中的呈现是否等价。 |
-| 会话列表和导入 | 能列出和导入 CLI 保存的对话；上游迁移验收使用了真实 CLI。 | 转发 `session/list`，内核声明支持时，插件 SDK 可以列出和导入。两边的历史分开，未验证跨 Provider 导入。 |
-| 冷恢复与历史重放 | 用 `session/load` 加载已保存的会话，兼容旧 Provider 保存的会话 ID，并等待 200 毫秒接收晚到的历史事件。 | 配套插件也用 `session/load`，但没加内置版的等待窗口。适配器可以转发客户端发来的 resume 请求，当前 SDK 不把它作为独立的恢复路径。 |
-| 停止与恢复 | 发送 ACP 取消请求；对 CLI 已回包但工具仍在运行的情况有专门处理。 | 也转发取消；本地取消后若内核回 `end_turn`，校正为 `cancelled`。已派发请求默认 30 秒未确认取消时关闭连接。 |
-| 追问与并发 | 对仍有工具运行的延迟结束轮次提供专门的追问处理，也对周期调度作区分。 | 同会话拒绝重叠请求，不在不同会话之间做全局排队。插件没有启用内置版的延迟轮次处理。 |
-| 工作目录和额外目录 | SDK 发送 `cwd`；标准会话请求不发送 `additionalDirectories`。 | 没收到工作目录时由 `PASEO_AGENT_CWD` 兜底；可透传 ACP 客户端已发来的 `additionalDirectories`，配套插件仍使用同一 SDK。 |
-| 会话背景指令 | CLI 声明支持时，在建立或加载会话时使用原生追加指令。 | 默认每轮在消息前附加 daemon 说明；设置 `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT=1` 且内核支持时，改为在打开会话时追加。 |
-| 斜杠命令与技能 | 显示 CLI 公布的命令和技能，在菜单区分两者，并等待首批菜单。 | 保留内核命令，追加 Paseo、Agents、Codex、Claude、Gemini 等位置发现的本地技能，同名时内核优先。给会话提供列出和读取技能的工具；Linux x86_64 托管兼容层也通过工具提供内置技能，不自动把技能文件写入工作区。 |
-| 图片与其他附件 | SDK 直接发送 ACP 图片块，其他输入块类型会转成文本。 | 同受 Paseo SDK 限制；直连 ACP 的客户端可传原生资源块。能上传文件不意味着 Paseo 原生支持 PDF 或音频输入。 |
-| MCP | 把给 Agent 配置的 MCP 服务交给 `agy`；上游真实验证过 stdio 工具及其审批。 | 接收会话配置，保留 stdio，规范化请求头，并通过本地协议桥转接 HTTP/SSE URL。未逐项验证远端服务兼容性。 |
-| 流式输出与工具卡 | 正文和模型报告的思考分开展示；针对 CLI 映射命令、输出、退出码、文件、搜索及 MCP。 | 转发正文、内核报告的思考和工具事件。配套插件使用通用 ACP 工具卡，未复用内置版的专用映射。 |
-| 上下文与 token | 共用 SDK 读取上游报告的 token 数及上下文窗口用量。 | 由同一 SDK 读取内核字段。这是会话用量，和账号剩余额度是两回事。 |
-| Paseo Usage 额度卡 | 上游在 0.17.6 移除；0.18.1 没有这张卡。 | 配套插件在 2.11.1 移除。只升级 CLI 不会移除已安装的 2.11.0 插件里的后台来源。 |
-| 手动账号命令 | 官方 `agy` 终端提供 `/usage` 和登录管理；Paseo 的 ACP 菜单以 `agy` 实际公布的命令为准。 | 独立内核的 `/usage` 和 `/logout` 与已移除的额度卡无关；消息前置 daemon 说明可能使它们不能作为独立命令识别。适配器仍保留兼容入口 `--usage`；个人 OAuth 用户应使用 Google 官方额度界面。 |
-| 未完成的停止原因 | 在 SDK 的普通消息路径中，成功回包即使带 `max_tokens`、`max_turn_requests` 或 `refusal` 也会标为完成；ACP 错误回包则标为失败。 | 将上述原因转成 ACP 错误，并保留原值 `error.data.stopReason`。 |
-| 空白结束 | 未在内置 Provider 或普通消息路径中发现同样的空白成功检查。 | 内核回成功结束，但没有可见回答或工具活动时，返回明确错误。 |
-| 重试、HTTP 503 与终止失败 | 依赖 `agy` 通过 ACP 上报的状态和错误，没有配置同类内核事件观察器。 | Linux x86_64 托管版可提示内核明确安排的重试或观测到的 HTTP 错误（如 503），本轮继续。HTTP 错误本身不等于重试；观察器也可纠正部分被回报为 `end_turn` 的失败。 |
-| 系统消息封套和轮播文本 | 未在内置适配中找到等价的封套与轮播转换。 | 将 `SYSTEM_MESSAGE` 封套和轮播格式转换为可读 ACP 文本；配套插件接法下未验证独立系统卡。 |
-| 工作区规则与路径策略 | Provider 本身不实现 Google 规则或路径策略；未核对 `GEMINI.md`、`AGENTS.md`、`.aiexclude` 和管理员规则是否等价。 | 工作区规则发现和路径访问由独立 1.5.2 内核执行，适配器转发相应工具错误。 |
-| 企业策略和许可证区域 | 文档说明 Agent Platform 认证；未核对许可证区域回退和完整企业策略。 | 支持的企业策略和许可证区域由独立内核处理；套件自带登录命令仍只办理个人 OAuth。 |
+| 类别 | 能力项 | Paseo 内置 Antigravity | Antigravity Pro（`paseo-agy-acp 3.0.0`） |
+| --- | --- | --- | --- |
+| **内核与生命周期** | 全 6 平台锁定托管 Go 单文件内核（`1.5.29`） | 调用宿主机 `PATH` 中的 `agy`，版本随宿主机更新漂移。 | 全 6 平台（Linux/macOS/Windows x64 & arm64）按 SHA-256 下载校验并运行锁定版 `1.5.29`（`~/.local/opt/antigravity-cli-1.5.29/`）。 |
+| **内核与生命周期** | 预热安装与单飞锁（`--prepare-kernel`） | 内置无（依赖宿主机包管理器）。 | **Pro 独有：** 一键 `--prepare-kernel`，具备原子单飞锁与 `install-receipt.json` 收据记录。 |
+| **内核与生命周期** | 完整性与隔离健康自检（`--doctor`） | 内置无。 | **Pro 独有：** 一键输出 JSON 审计报告，核验 SHA-256 收据、四重隔离、`installation_id` 与 `0600` `mcp_config.json`。 |
+| **内核与生命周期** | Provider 注册方式 | Paseo 核心内置。 | 支持标准 `~/.paseo/config.json` ACP 注册或可选配套插件（`paseo plugin install`）。 |
+| **多账号隔离** | L1：强制按账号目录与遥测隔离 | 默认共用宿主机 `~/.gemini`。 | **Pro 独有：** 始终强制传入 `--gemini-dir <abs>`、校验后的单段 `--app-data-dir`，并默认附加 `--disable-telemetry`。 |
+| **多账号隔离** | L2：独立设备指纹与 `0700`/`0600` 权限收紧 | 内置无（同机账号共用设备指纹）。 | **Pro 独有：** 不复制宿主机状态、以 `0700` 初始化独立目录让每账号生成独立 `installation_id`；启动自动将 `mcp_config.json` 收紧至 `0600`。 |
+| **多账号隔离** | L3：Linux 桌面 Keyring 隔离 | 内置无（写入共享 SecretService / KWallet）。 | **Pro 独有：** 彻底剥离 `DBUS_SESSION_BUS_ADDRESS`、`GNOME_KEYRING_CONTROL`、`GNOME_KEYRING_PID`、`KWALLET_FOLDER`，强制 OAuth 凭据落在 `<GEMINI_HOME>/<appDataDir>/antigravity-oauth-token`（`0600`）。 |
+| **多账号隔离** | L4：按 Provider 独立代理与出口 IP 核验（`--check-egress`） | 内置无（仅继承全局宿主机环境）。 | **Pro 独有：** `PASEO_AGY_ACP_PROXY_URL` 为内核与 `--login` 注入代理并保留 `localhost,127.0.0.1,::1` 直连本地 MCP，支持 `--check-egress` 核验出口 IP。 |
+| **多账号隔离** | 无头主机友好隔离登录（`--login`） | 复用宿主机 CLI 登录态。 | 在四重隔离与独立代理内运行原生 `antigravity acp --login`（授权码粘贴流程），远程主机无需转发 localhost 端口。 |
+| **权限与配置** | 开箱默认无人值守权限（`dangerouslySkipPermissions`） | 需 Paseo Full access 或手动传参。 | **Pro 独有默认：** 安装即默认开启 `true`（`--dangerously-skip-permissions` + `"paseo.dev/unattended": true`），可按账号设为 `false` 关闭。 |
+| **权限与配置** | 原生 `1.5.29` 四模式与旧别名兼容 | CLI 原生模式（`default`、`accept-edits`、`plan`、`auto`）。 | 原生 `default`、`accept-edits`、`plan`、`auto` 并保留 `_meta.autoReview`，同时自动兼容旧 `auto_edit` / `yolo` 别名。 |
+| **权限与配置** | 按 Provider 声明式配置文件（`paseo-agy-acp.json`） | 内置无（仅靠命令参数或环境变量）。 | **Pro 独有：** 严格校验 `<GEMINI_HOME>/paseo-agy-acp.json`（或 `PASEO_AGY_ACP_CONFIG`），未知字段或退役键快速失败报错。 |
+| **权限与配置** | 按账号沙箱、附加工作区与自定义 Agent（`sandbox` / `addDirs` / `agent`） | 需手动配置 CLI 参数。 | 在 `paseo-agy-acp.json` 中按账号声明式配置，自动映射 `--sandbox`、重复 `--add-dir` 与 `--agent`。 |
+| **模型与会话** | 原生分组模型目录与思考档位 | 直接使用宿主机 `agy` 公布的目录。 | 零垫片透传 `1.5.29` 原生分组 `configOptions`（模型、思考档位、模式）。 |
+| **模型与会话** | 会话生命周期（`new` / `load` / `resume` / `list` / `close`） | `session/new`、`session/load`、`session/list`。 | 完整转发 `session/new`、`session/load`、`session/resume`、`session/list` 与 `session/close`（自动回收技能令牌）。 |
+| **模型与会话** | 原生 `session/fork` 会话分叉 | 依赖宿主机 `agy` 与 Paseo 转发。 | 完整支持 `session/fork`，自动继承父会话 `cwd` 并为分叉会话签发独立 `paseo_skills` 令牌。 |
+| **模型与会话** | 多模态输入块（`image` / `audio` / `embeddedContext`） | 透传宿主机 `agy` 能力。 | 原生 `1.5.29` 多模态能力声明与消息块原样透传。 |
+| **模型与会话** | 原生上下文与 Token 用量（`usage_update`） | Paseo 0.18.1 SDK 消费原生 `usage_update`。 | 零改写透传 `1.5.29` 原生 `usage_update` 通知至 Paseo 0.18.1+。 |
+| **指令、技能与 MCP** | 原生背景系统提示词追加（`systemPrompt.append`） | CLI 声明支持时启用。 | 默认启用 `_meta.antigravity.systemPrompt.append`，支持自动回退与显式关闭（`PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT=0` 或 `nativeSystemContext: false`）。 |
+| **指令、技能与 MCP** | 多根目录本地技能发现与斜杠命令合并 | 仅显示 CLI 自身公布的命令与技能。 | **Pro 独有：** 扫描工作区及 Paseo、Agents、Codex、Claude、Gemini 全局目录（工作区优先、支持 `user-invocable: false`）并合并到斜杠菜单。 |
+| **指令、技能与 MCP** | 会话级只读急加载 `paseo_skills` MCP | 内置无。 | **Pro 独有：** 按会话启动本机回环只读 MCP（`list_skills`、`read_skill`，单文件上限 1 MiB，仅限已发现技能目录），标注 `antigravity/alwaysLoad: true`。 |
+| **指令、技能与 MCP** | MCP 工具急加载（`eagerMcpServers` / `forceAllToolsEager`） | 内置无。 | **Pro 独有：** 自动将 `paseo_skills` 与自定义 `eagerMcpServers` 及可选 `forceAllToolsEager` 注入 `_meta.antigravity`。 |
+| **指令、技能与 MCP** | HTTP / SSE MCP 服务桥接与协议规范化 | 依赖宿主机 `agy` 自身处理。 | **Pro 独有：** 自动改写并桥接 HTTP / SSE MCP 服务定义以兼容 `1.5.29`。 |
+| **可靠性与可观测性** | 未完成与空白结束结果保护 | 普通 ACP 轮次结束。 | **Pro 独有：** 将 `max_tokens`、`max_turn_requests`、`refusal` 和空白结束转为明确 ACP 错误。 |
+| **可靠性与可观测性** | 取消超时与独立 POSIX 进程组清理 | 普通子进程生命周期。 | **Pro 独有：** 支持 `AGY_ACP_CANCEL_TIMEOUT_MS`（默认 30 秒），退出时清理整个 POSIX 进程组，杜绝 `--process-per-session` worker 泄漏。 |
+| **可靠性与可观测性** | 脱敏阶段耗时诊断（`AGY_ACP_DIAGNOSTICS=1`） | 内置无。 | **Pro 独有：** 向 stderr 输出各阶段延迟（不含提示词正文与任何凭据）。 |
+| **退役的 v2 项** | 账号额度 CLI / 卡片（`--usage`） | Paseo `0.17.6` 起已移除。 | `3.0.0` 正式退役（调用 `--usage` 输出迁移提示并退出 1）；账号额度请以 Google 官方界面为准。 |
 
-证据：[Paseo 内置 Provider 文档](https://github.com/getpaseo/paseo/blob/v0.18.1/public-docs/supported-providers/antigravity.md)、[内置版 ACP 迁移与实测](https://github.com/getpaseo/paseo/pull/10193)、[Paseo ACP SDK](https://github.com/getpaseo/paseo/blob/v0.18.1/packages/plugin/src/server/acp-internal/connection.ts)、[Paseo 插件客户端身份](https://github.com/getpaseo/paseo/blob/v0.18.1/packages/server/src/server/agent/plugin-provider.ts#L94-L104)、[Pro 插件注册](https://github.com/tiezbro/paseo-agy-acp/blob/v2.11.1/plugins/paseo-agy-acp/index.server.ts)、[Pro 固定档实现](https://github.com/tiezbro/paseo-agy-acp/blob/v2.11.1/ACP%20Connector/official-kernel/fixed-model-effort.ts)、[Pro ACP 转发与轮次结果](https://github.com/tiezbro/paseo-agy-acp/blob/v2.11.1/ACP%20Connector/official-kernel/proxy.ts)和[额度移除及升级说明](docs/operations/paseo-quota.md)。[官方 1.5.0 能力目录](docs/research/2026-11-19-official-capability-catalog.md)记录的是旧版独立内核，作为历史参考。
+证据：[Paseo 内置 Provider 文档](https://github.com/getpaseo/paseo/blob/v0.18.1/public-docs/supported-providers/antigravity.md)、[Paseo ACP SDK](https://github.com/getpaseo/paseo/blob/v0.18.1/packages/plugin/src/server/acp-internal/connection.ts)、[v3.0.0 四重隔离模块](./ACP%20Connector/official-kernel/isolation.ts)、[v3.0.0 ACP 转发层](./ACP%20Connector/official-kernel/proxy.ts)和[额度移除说明](docs/operations/paseo-quota.md)。
 
 <!-- readme:architecture -->
 ## 架构
 
-```text
-Paseo → ACP / NDJSON → paseo-agy-acp → agy_acp_server 1.5.2 → Google
+```mermaid
+flowchart LR
+  Paseo["Paseo Daemon 与客户端"]
+
+  subgraph Adapter["paseo-agy-acp v3.0.0（零运行时依赖）"]
+    Router["ACP NDJSON 转发与结果保护"]
+    Config["paseo-agy-acp.json 与模式规范化"]
+    Iso["四重隔离与代理环境构建"]
+    Skills["多根技能发现 + 只读 paseo_skills MCP"]
+    McpBridge["HTTP / SSE MCP 协议桥接"]
+    Sup["独立 POSIX 进程组监管"]
+  end
+
+  subgraph Kernel["锁定托管内核（~/.local/opt/antigravity-cli-1.5.29）"]
+    Receipt["SHA-256 install-receipt.json"]
+    Bin["antigravity 1.5.29 acp --process-per-session"]
+    State["<GEMINI_HOME>/<appDataDir>（0700）+ oauth-token（0600）"]
+  end
+
+  Google["Google Antigravity 服务"]
+
+  Paseo <-->|"ACP over NDJSON"| Router
+  Config --> Router
+  Iso --> Sup
+  Router <--> Skills
+  Router <--> McpBridge
+  Router <-->|"ACP + _meta.antigravity"| Bin
+  Sup -->|"启动与进程组回收"| Bin
+  Receipt -. "启动前完整性核验" .-> Bin
+  Bin <--> State
+  Bin <-->|"HTTPS / 可选独立代理"| Google
 ```
 
-每个适配器进程启动一个内核子进程。托管安装会校验 Google 原始下载包，并在 Linux x86_64 的独立兼容运行目录中接入内核事件观察器。也可直接指向未修改的官方可执行文件，此时重试、HTTP 与终止失败提示取决于该程序是否输出对应信号。
+每个适配器进程在独立的 POSIX 进程组中启动一个锁定版本 `1.5.29` 内核子进程，显式注入四重隔离参数、默认附加 `--dangerously-skip-permissions`，并剥离 Linux 桌面 Keyring 环境变量。托管安装会在运行前依据 `install-receipt.json` 校验官方 ACP Registry 下载包的 SHA-256 摘要。
 
-会话历史由内核存储；适配器不含调度数据库，也没有运行时 npm 依赖。同一连接上的新会话按顺序建立，确保早到的命令菜单绑定到正确工作区；不同会话的请求可并发处理。
+会话历史由内核保存在 `<GEMINI_HOME>/<appDataDir>` 中；适配器零运行时 npm 依赖，也没有本地调度数据库。同一连接上的新会话按顺序建立，确保首批命令菜单绑定到正确工作区；不同会话的请求并发执行。
+
+### 会话生命周期、急加载技能与 `session/fork` 流程
+
+```mermaid
+sequenceDiagram
+  participant P as Paseo
+  participant A as paseo-agy-acp
+  participant S as paseo_skills MCP
+  participant K as antigravity 1.5.29
+
+  P->>A: initialize
+  A->>K: initialize（四重隔离环境启动）
+  K-->>A: 能力声明（systemPrompt.append / fork / 多模态）
+  A-->>P: initialize 响应（原样透传能力）
+
+  P->>A: session/new（cwd, mcpServers）
+  A->>S: 签发会话级只读令牌并扫描本地技能
+  A->>K: session/new（注入 systemPrompt.append、eagerMcpServers 与 MCP 桥）
+  K-->>A: sessionId、原生 configOptions 与四模式
+  A-->>P: session/new 响应（合并本地技能斜杠菜单）
+
+  P->>A: session/prompt（跨会话并发执行）
+  A->>K: session/prompt
+  K-->>A: session/update（流式回复、messageId、usage_update）
+  A-->>P: 零改写透传
+  K-->>A: prompt 结束（stopReason）
+  A-->>P: 返回结果（max_tokens / refusal / 空白结束转为明确错误）
+
+  P->>A: session/fork（sessionId）
+  A->>S: 为分叉会话签发独立只读令牌
+  A->>K: session/fork（继承父会话 cwd 与急加载 MCP）
+  K-->>A: 分叉后的新 sessionId
+  A-->>P: session/fork 响应
+```
 
 <!-- readme:requirements -->
 ## 运行要求
 
-- Node.js 22 或更高版本，以及支持自定义 ACP provider 的 Paseo。
-- 具备官方 Antigravity 服务使用权限的 Google 账号。
-- 运行托管 Linux x86_64 包装器需使用非 root 用户。
+- Node.js 22 或更高版本，以及支持自定义 ACP provider 的 Paseo（推荐 Paseo 0.18.1+ 以展示原生 `usage_update`）。
+- 具备官方 Antigravity 服务权限的 Google 账号。
+- 托管 `1.5.29` 官方下载支持平台：Linux（`x64`、`arm64`）、macOS（`x64`、`arm64`）与 Windows（`x64`、`arm64`）。
 
 <!-- readme:quickstart -->
 ## 试用
 
-在运行 Paseo daemon 的主机上安装发布包。如果要从源码构建同一个安装包，先切到对应的发布 tag，再按「开发验证」打包。
+在运行 Paseo daemon 的主机上安装发布包。如果要从源码构建同一个安装包，先切到对应发布 tag，再按「开发验证」步骤打包。
 
 ```bash
-npm install --global ./paseo-agy-acp-2.13.0.tgz
-paseo-agy-acp --doctor
+npm install --global ./paseo-agy-acp-3.0.0.tgz
 paseo-agy-acp --prepare-kernel
+paseo-agy-acp --doctor
 paseo-agy-acp --login
 ```
 
-`--doctor` 检查本机安装，`--prepare-kernel` 按需下载固定版本的内核，`--login` 使用个人 Google OAuth 登录。若为无桌面主机，可在其他设备的浏览器中完成授权，再将 localhost 回调地址粘贴回 daemon 主机的登录终端。
+`--prepare-kernel` 数秒内即可下载并按 SHA-256 校验锁定版 `antigravity-cli 1.5.29`，`--doctor` 同步审计二进制收据与四重隔离状态，`--login` 在隔离目录中调用原生 `antigravity acp --login`（在任意浏览器打开输出的 Google 授权链接，将授权码或落地 URL 粘贴回终端即可）。
 
-把下面的示例合并到 `~/.paseo/config.json` 的 `agents.providers` 中。如果 daemon 的 `PATH` 找不到可执行文件，请将 `command` 中的值换成该文件的绝对路径。
+将以下示例合并到 `~/.paseo/config.json` 的 `agents.providers` 中。若 daemon 的 `PATH` 找不到可执行文件，请将 `command` 改为绝对路径。
 
 ```json
 {
@@ -140,20 +253,20 @@ paseo-agy-acp --login
 
 在 Paseo 0.17.4 或更新版本中，可以通过配套插件注册 `paseo-agy-acp` provider。
 
-1. 在运行 Paseo daemon 的主机上安装适配器，并按需准备内核。已有 ACP 登录可以直接复用，新账号运行 `paseo-agy-acp --login` 登录。
+1. 在运行 Paseo daemon 的主机上安装适配器、准备 `1.5.29` 内核并完成登录。
 
    ```bash
-   npm install --global paseo-agy-acp@2.13.0
+   npm install --global paseo-agy-acp@3.0.0
    paseo-agy-acp --prepare-kernel
    ```
 
-2. 若需要通过配套插件注册 provider，在目标 daemon 的「设置 → 插件」中开启「启用插件」，再在该主机上安装同一 npm 版本中的配套插件。
+2. 在目标 daemon 的「设置 → 插件」中开启「启用插件」，再安装同一 npm 版本中的配套插件。
 
    ```bash
-   paseo plugin install npm:paseo-agy-acp@2.13.0:plugins/paseo-agy-acp
+   paseo plugin install npm:paseo-agy-acp@3.0.0:plugins/paseo-agy-acp
    ```
 
-3. 若 `~/.paseo/config.json` 已有 `agents.providers["paseo-agy-acp"]`，删除该条目中的 `extends` 和 `kind`，由插件注册 provider。保留现有的 `command`、`env` 和其他覆盖配置。下面是覆盖插件默认配置的最小示例。如果 daemon 的 `PATH` 找不到 `paseo-agy-acp`，在 `command` 中填写已安装的可执行文件的绝对路径。
+3. 若 `~/.paseo/config.json` 已有 `agents.providers["paseo-agy-acp"]`，请删除其 `extends` 与 `kind` 字段以交由插件注册，并保留已有的 `command`、`env` 等覆盖项。
 
    ```json
    {
@@ -169,41 +282,42 @@ paseo-agy-acp --login
    }
    ```
 
-   如果 daemon 的 `PATH` 能找到适配器，且无需自定义设置，直接使用插件默认配置即可。
+   如果 daemon 的 `PATH` 能找到适配器且无需自定义设置，使用插件默认配置即可。
 
-4. 重载配置并确认插件为 `running`。
+4. 重载配置并确认插件处于 `running` 状态。
 
    ```bash
    paseo reload --json
    paseo plugin ls paseo-agy-acp --json
    ```
 
-升级时请为适配器和插件选择同一版本。
+升级时请同步升级适配器和插件。
 
 <!-- readme:configuration -->
 ## 配置
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `PASEO_AGY_ACP_OFFICIAL_BIN` | 已有内核或包装器的绝对路径；留空则使用托管安装。 |
-| `GEMINI_HOME` | 当前 Provider 的独立主目录，存放该实例的适配器协议配置，以及 Google 内核的设置与状态。 |
+| `GEMINI_HOME` | 当前 Provider 的独立隔离主目录，强制映射为 `--gemini-dir <abs>`（默认 `~/.gemini`），存放 `<GEMINI_HOME>/paseo-agy-acp.json` 与 `<GEMINI_HOME>/<appDataDir>/`。 |
+| `PASEO_AGY_ACP_CONFIG` | 可选显式配置文件路径（覆盖 `<GEMINI_HOME>/paseo-agy-acp.json`）。 |
+| `PASEO_AGY_ACP_PROXY_URL` | 当前 Provider 的 ACP 内核与 `--login` 使用的可选静态代理，支持 `http://`、`https://`、`socks5://`、`socks5h://`。 |
+| `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT` | 在 `1.5.29` 支持时默认启用原生 `systemPrompt.append`；设为 `0` 或 `false` 时回退为消息前置说明。 |
 | `PASEO_HOME` | Paseo daemon 数据目录（默认 `~/.paseo`）。 |
-| `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT` | 设为 `1` 时，在内核声明支持的前提下使用会话级背景说明。 |
-| `AGY_ACP_DIAGNOSTICS` | 设为 `1` 时向 stderr 输出各阶段耗时（不记录提示正文与凭据）。 |
+| `AGY_ACP_DIAGNOSTICS` | 设为 `1` 时向 stderr 输出各阶段耗时（不含提示正文与凭据）。 |
 | `AGY_ACP_CANCEL_TIMEOUT_MS` | 等待内核确认取消的超时时间（毫秒，正整数，默认 `30000`）。 |
-| `PASEO_AGY_ACP_PROXY_URL` | 当前 Provider 的 ACP 内核使用的可选静态代理，支持 `http://`、`https://`、`socks5://`、`socks5h://`。 |
+| `PASEO_AGY_ACP_OFFICIAL_BIN` | 显式非托管二进制路径（主要用于测试夹具）；留空以使用锁定托管版 `1.5.29`。 |
 
-- **模式与权限：** 支持的模式 ID 为 `default`、`auto_edit` 和 `yolo`，旧配置中的 `accept-edits`（对应 `auto_edit`）和 `dangerously-skip-permissions`（对应 `yolo`）继续兼容；未知模式交由内核校验。需先制定计划时，在聊天中发送 `/plan`。权限请求会一直等待，直到用户答复或取消。
-- **技能发现：** 扫描配置目录、工作区根目录、全局 Gemini/Agents/Codex 目录及 Paseo 兼容目录，同名时工作区技能优先于全局技能。设置 `user-invocable: false` 可在斜杠菜单中隐藏该技能。会话级只读 MCP 服务 `paseo_skills` 仅读取已发现的技能目录，单文件上限 1 MiB。
+- **模式与权限：** 原生 `1.5.29` 模式 ID 为 `default`、`accept-edits`、`plan` 与 `auto`。旧配置中的 `auto_edit` / `accept_edits` 自动规范为 `accept-edits`，`yolo` / `dangerously-skip-permissions` 自动规范为 `auto`。`dangerouslySkipPermissions` 默认为 **`true`**（无需建配置文件，安装即自动审批工具请求）。
+- **技能发现：** 扫描配置目录、工作区根目录、全局 Gemini/Agents/Codex 目录及 Paseo 兼容目录，同名时工作区技能优先于全局技能。设置 `user-invocable: false` 可在斜杠菜单中隐藏。会话级只读 MCP `paseo_skills` 默认急加载，仅读取已发现的技能目录，单文件上限 1 MiB。
 
 <a name="provider-instance-setup"></a>
 
 ### 分别注册 Antigravity 实例
 
-把下面的示例合并到 Paseo 的 `~/.paseo/config.json`，并将 `/home/your-user` 替换为运行 Paseo daemon 的用户主目录：
+将以下示例合并到 Paseo 的 `~/.paseo/config.json`，并将 `/home/your-user` 替换为运行 Paseo daemon 的用户主目录：
 
-- 每个实例使用独立的 Provider ID 和 `env.GEMINI_HOME`。如果已有现成 Provider，直接修改原条目的 `env.GEMINI_HOME` 即可，保留原有 ID、`command` 等字段，无需重复注册。
-- `GEMINI_HOME` 只需填到 Provider 目录这一层；适配器和内核都会自动往下一层拼 `antigravity-acp/`。
+- 为每个实例分配独立 Provider ID 和 `env.GEMINI_HOME`。
+- 切勿将一个账号的目录复制到另一个账号；应由 `paseo-agy-acp` 以 `0700` 权限初始化空目录，让每个账号生成独立的 `installation_id`。
 
 ```json
 {
@@ -228,146 +342,107 @@ paseo-agy-acp --login
 }
 ```
 
-如果是新账号，以运行 daemon 的用户执行下面的命令，分别用对应 Google 账号完成登录并重载 Paseo；如果要保留已有登录或会话历史，请先按下方「老用户升级与迁移」处理，再修改 `GEMINI_HOME`。
+以 daemon 用户为每个账号分别运行 `--login` 与 `--doctor`（如配置了代理，请同时带上相同的 `PASEO_AGY_ACP_PROXY_URL`），确认无误后重载 Paseo：
 
 ```bash
 GEMINI_HOME="$HOME/.paseo-agy-acp/Antigravity Pro" paseo-agy-acp --login
 GEMINI_HOME="$HOME/.paseo-agy-acp/Antigravity Max" paseo-agy-acp --login
+GEMINI_HOME="$HOME/.paseo-agy-acp/Antigravity Pro" paseo-agy-acp --doctor
+GEMINI_HOME="$HOME/.paseo-agy-acp/Antigravity Max" paseo-agy-acp --doctor
 paseo reload --json
 ```
 
-<a name="分别设置每个-provider-的-acp-协议"></a>
+### 按 Provider 使用 `paseo-agy-acp.json` 配置
 
-### 按 Provider 独立配置 ACP 协议
-
-> **版本要求：** 从 `2.13.0` 起支持按 Provider 读取 `config.json`。
-
-标准目录下三份文件的归属如下：
+每个 Provider 的独立 `GEMINI_HOME` 目录划分如下：
 
 ```text
-~/.paseo-agy-acp/<Provider Name>/antigravity-acp/
-├── config.json       # paseo-agy-acp 读取：该实例的协议配置
-├── settings.json     # Google 内核读取：该实例的内核设置
-└── acp_token.json    # Google 内核管理：该实例的个人 OAuth 登录凭据
+~/.paseo-agy-acp/<Provider Name>/
+├── paseo-agy-acp.json                  # 可选：paseo-agy-acp 读取的按 Provider 协议与启动配置
+├── config/mcp_config.json              # --doctor 审计权限（启动时自动收紧至 0600）
+└── antigravity-cli/                    # 默认 --app-data-dir（权限 0700）
+    ├── installation_id                 # 该账号独立的设备标识
+    └── antigravity-oauth-token         # 该账号独立的 OAuth 凭据（0600，与桌面 Keyring 隔离）
 ```
 
-**场景示例：外层编排器拆任务，Antigravity 只跑主会话。** 如果外层编排器已经负责把工作拆给不同 agent，就不需要让 Antigravity Pro 在会话里再拉起子代理。可以在 `~/.paseo-agy-acp/Antigravity Pro/antigravity-acp/config.json` 中写入：
+`<GEMINI_HOME>/paseo-agy-acp.json` 支持的键（未知键将立即报错阻止启动）：
 
-```json
-{ "disableSubagents": true }
-```
+| 键名 | 类型 | 默认值 | 行为说明 |
+| --- | --- | --- | --- |
+| `dangerouslySkipPermissions` | 布尔值 | **`true`** | 安装即默认传入 `--dangerously-skip-permissions` 并标注无人值守模式；若某账号需要手动审批，设为 `false` 即可关闭。 |
+| `appDataDir` | 相对单段字符串 | `"antigravity-cli"` | 传给 `--app-data-dir`；拒绝绝对路径与 `..`。 |
+| `disableTelemetry` | 布尔值 | **`true`** | 为 `true` 时传入 `--disable-telemetry`。 |
+| `sandbox` | 布尔值 | `false` | 为 `true` 时向 `antigravity acp` 传入 `--sandbox`。 |
+| `addDirs` | `string[]` | `[]` | 通过重复 `--add-dir` 传入的额外工作区目录。 |
+| `agent` | 字符串 | 未设置 | 传入 `--agent <name>`。 |
+| `eagerMcpServers` | `string[]` | `[]` | 与 `paseo_skills` 合并写入 `_meta.antigravity.eagerMcpServers`。 |
+| `forceAllToolsEager` | 布尔值 | `false` | 在会话请求中写入 `_meta.antigravity.forceAllToolsEager: true`。 |
+| `nativeSystemContext` | 布尔值 | **`true`** | 控制是否默认启用原生 `_meta.antigravity.systemPrompt.append`。 |
 
-生效方式与边界：
-
-- **实际效果：** 新启动的 agent 进程会读取该文件。在新建、加载或恢复 ACP 会话时，适配器会把 Google 官方内置的 `start_subagent` 工具加入禁用列表（内置浏览器子代理也会一并关闭），同时保留该会话原有的其它工具限制。
-- **隔离范围：** 只影响配置了该文件的 Provider，不影响外层编排器、其它 Provider，也不影响独立 Antigravity CLI 的 Swarm 设置（CLI Swarm 另行管理）。例如想让 Max 保持默认行为，不创建 Max 的 `config.json` 即可。
-- **字段与校验：** `config.json` 目前**只认 `disableSubagents` 这一个键**，且值必须是 JSON 布尔值（`true` / `false`）。写入任何未知键或无效 JSON 都会直接阻止适配器启动。
-- **默认与回退：** 未设置 `GEMINI_HOME`、文件不存在或值为 `false` 时，内核沿用原有工具规则。把开关改回 `false` 或删除文件后，旧会话可能仍保留之前存下的限制；需要恢复默认行为请新建会话。
-
-实现细节可对照[配置读取代码](./ACP%20Connector/official-kernel/protocol-config.ts)和[隔离测试](./tests/provider-protocol-config.test.ts)。
-
-#### Google ACP 内核还支持哪些协议选项
-
-以下五项是 Google 官方 ACP 内核的会话扩展字段，需要由 ACP 客户端在 `session/new`、`session/load` 或 `session/resume` 请求的 `params._meta.antigravity` 中发送。**它们不能写进适配器的 `config.json`，也不能写进 Paseo 的 Provider 注册配置。**
-
-| 会话字段 | 值和用途 |
-| --- | --- |
-| `enabledTools` | 内置工具名数组或逗号分隔字符串。只启用名单内的内置工具；传 `[]` 会关闭全部内置工具。 |
-| `disabledTools` | 内置工具名数组或逗号分隔字符串。即使工具同时出现在 `enabledTools` 里也会被禁用；不影响 MCP 工具。 |
-| `eagerMcpServers` | MCP 服务名数组或逗号分隔字符串。让名单内服务的工具提前加载，不负责注册服务本身。 |
-| `mcpMaxOutputBytes` | 正整数（单位：字节），限制传给执行内核的 MCP 工具输出上限；省略则沿用内核默认值。 |
-| `systemPrompt.append` | `systemPrompt` 对象内的非空字符串。向内核追加背景指令，不替换内核原有系统提示词。 |
-
-发送这些字段时的注意点：
-
-- 内置工具名必须写准确，例如 `run_command`、`start_subagent`。两个工具名单仍兼容旧的 `_meta.agy` 命名空间，但同名的 `_meta.antigravity` 字段优先。
-- 在 `session/load` 或 `session/resume` 时，只有两个工具名单都省略，内核才会沿用之前保存的工具规则；只要传了其中任意一个（包括传空数组），就会整组替换原规则。
-- 加载或恢复会话时，如果仍需原有的 MCP 选项或追加的背景指令，需要随请求重新发送。
-
-例如，自定义 ACP 客户端可以在一次 `session/new` 请求里同时为审查会话关闭内置命令工具、限制 MCP 输出大小并附加汇报要求：
+`<GEMINI_HOME>/paseo-agy-acp.json` 示例（例如为一个代码审查专用账号关闭自动跳过权限、开启沙箱、急加载 MCP 并附加工作区目录）：
 
 ```json
 {
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "session/new",
-  "params": {
-    "cwd": "/absolute/path/to/project",
-    "mcpServers": [],
-    "_meta": {
-      "antigravity": {
-        "disabledTools": ["run_command"],
-        "mcpMaxOutputBytes": 8192,
-        "systemPrompt": { "append": "Report changed files and the checks you ran." }
-      }
-    }
-  }
+  "dangerouslySkipPermissions": false,
+  "sandbox": true,
+  "disableTelemetry": true,
+  "eagerMcpServers": ["gitnexus"],
+  "addDirs": ["/absolute/path/to/shared-docs"]
 }
 ```
 
-除 `_meta.antigravity` 外，还有几项设置位于各自对应的协议字段：
+实现与校验细节参见[配置读取代码](./ACP%20Connector/official-kernel/protocol-config.ts)与[配置测试](./tests/provider-protocol-config.test.ts)。
 
-| 写在哪里 | 调什么 |
-| --- | --- |
-| 会话请求的 `cwd`、`additionalDirectories`、`mcpServers` | 主工作目录、额外工作区目录和 MCP 连接。加载或恢复会话时，发送本次需要启用的完整额外目录列表。 |
-| 单个 `mcpServers` 条目的 `_meta.antigravity.forceAllToolsEager: true` | 若客户端支持在单条 MCP 配置上附带元数据，可让该服务的工具提前加载；ACP v1 客户端可改用会话级的 `eagerMcpServers`。 |
-| 已启动会话的 `session/set_config_option` | 从内核返回的 `configOptions` 中切换 `model`、`thinking_level` 或 `mode`。具体可选的模型和推理档位以当前账号和所选模型为准。 |
+### 从 v2.x 升级到 v3.0.0：操作变化与迁移指南
 
-上下文窗口大小由所选模型决定，该版本内核不提供通过上述协议单独改写窗口大小的选项。客户端能力与登录走各自的 ACP 流程，Google 内核自身设置仍在 `settings.json` 中管理。
+#### Paseo 内与日常操作的变化
 
-核查依据：[Google 原版 ACP 内核 1.5.2](https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip) 的 `acp_server` 包：`request_meta.py`、`tool_filter.py`、`mcp_servers.py`、`system_prompt.py`、`config_options.py`，以及 `server.py` 中的 `new_session`、`_restore_session` 和 `set_config_option`。以上内容反映内核源码实际支持的协议字段；Paseo 界面未必暴露所有选项。
+- **权限模式与默认无人值守：** Paseo 界面中不再显示旧版 `Auto Edit` / `YOLO`，改为 `1.5.29` 原生模式（`Default`、`Accept Edits`、`Plan`）。`3.0.0` 默认开启 `dangerouslySkipPermissions: true`，装上即自动放行工具权限；如需恢复逐次确认，在对应账号的 `paseo-agy-acp.json` 中写入 `"dangerouslySkipPermissions": false`。
+- **原生上下文用量显示：** 会话上下文占用直接经 `usage_update` 透传到 Paseo 0.18.1+。
+- **更干净的输出流与原生模型目录：** 退役旧版 Linux x64 `.par` 补丁、固定档显示垫片、轮播/系统消息改写器以及适配器注入的重试/503 文本，直接向 Paseo 呈现 `1.5.29` 原生 `configOptions` 与带 `messageId` 的流式回复。
+- **秒级内核准备与无头友好登录：** `--prepare-kernel` 直接拉取单文件 Go 二进制（告别旧版数分钟的 Python `.par` 补丁构建）；`--login` 改为 Google 授权码粘贴流程，远程主机无需折腾 `localhost` 回调转发。
 
-### 老用户升级与迁移
+#### 升级迁移操作清单（逐项核对）
 
-升级不会自动搬迁任何目录或文件。如果只是想新增协议配置，无需重装，也无需重新登录。按需二选一：
-
-#### 方案一：继续沿用旧目录
-
-保留 Provider 原来的 `GEMINI_HOME`，直接在它下面的 `antigravity-acp/` 里新建 `config.json` 即可。
-
-如果该 Provider 之前没配 `GEMINI_HOME`、一直使用隐式默认目录，必须把它的 `GEMINI_HOME` 显式设为 daemon 用户的 `~/.gemini` 绝对路径，适配器才会读取其中的 `config.json`。
-
-#### 方案二：手动迁移到标准目录
-
-1. 停止待迁移 Provider 正在运行的会话，备份 Paseo 的 Provider 注册配置和旧数据目录。
-2. 在 daemon 主机上创建私有目录 `~/.paseo-agy-acp/<Provider Name>/`，把原来的 `antigravity-acp/` 整份复制进去（包含设置、凭据和会话历史）。保持私密文件权限，同时保留旧目录不要删除。如果该 Provider 还依赖旧主目录根一级的 `settings.json` 或 `config/` 下的技能等文件，按需另行复制。
-3. 将该 Provider 的 `env.GEMINI_HOME` 改为新的上一级目录并重载 Paseo，开一个新会话核对账号、可用模型和设置；迁了历史的话，顺手确认旧会话能正常打开。
-4. 其它 Provider 逐个按同样方式迁移，各自使用自己的源目录。如果此前两个 Provider 共用过同一个目录，把旧目录复制两份只会得到相同的登录和历史；第二个账号应新建空目录并单独登录。任何时候想回退，把 `GEMINI_HOME` 改回旧路径即可。
+1. **升级适配器（及配套插件）并准备 `1.5.29` 内核：**
+   - 执行 `paseo-agy-acp --prepare-kernel`，将经 SHA-256 校验的内核安装到 `~/.local/opt/antigravity-cli-1.5.29/antigravity`。
+   - 旧目录 `~/.local/opt/agy-acp-server-*` 与 `~/.local/opt/paseo-agy-acp-kernel-compat` 不再使用，待旧会话全部结束后可安全删除。
+2. **为每个隔离账号重新登录一次：**
+   - `1.5.29` 将隔离凭据保存在 `<GEMINI_HOME>/antigravity-cli/antigravity-oauth-token`（`0600`），**不再读取**旧版 `<GEMINI_HOME>/antigravity-acp/acp_token.json`。
+   - 为每个已注册账号执行一次 `GEMINI_HOME=<provider-dir> paseo-agy-acp --login`（若该账号使用代理，保持同步设置 `PASEO_AGY_ACP_PROXY_URL`）。
+3. **迁移按 Provider 配置（`disableSubagents` 已退役）：**
+   - 旧版 `$GEMINI_HOME/antigravity-acp/config.json` 不再被读取；若把 `disableSubagents` 写入新的 `<GEMINI_HOME>/paseo-agy-acp.json`，适配器会快速失败并给出明确迁移报错——请改用自定义 `--agent` 或 `<GEMINI_HOME>/paseo-agy-acp.json` 的原生 `1.5.29` 选项。
+4. **账号额度命令（`--usage` 已退役）：**
+   - `3.0.0` 调用 `paseo-agy-acp --usage` 会输出迁移提示并退出 1；会话上下文占用请看 Paseo 原生 `usage_update`，账号剩余额度请以 Google 官方界面为准。
+5. **用 `--doctor` 逐账号审计后再重载 Paseo：**
+   - 为每个 Provider 运行 `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor`，确认 `ready: true`、`kernel.checksumVerified: true`、`isolation.isolated: true`、`isolation.keyringIsolated: true`、`isolation.mcpConfigPermissionsOk: true`，最后执行 `paseo reload --json`。
 
 ### 给 Pro 和 Max 分别设置代理
 
-在 `agents.providers` 里按实际 Provider ID 找到两个现有条目，保留各自的启动命令和登录目录，分别在各自的 `env` 里加一项：
+在 `agents.providers` 中为两个 Provider 各自的 `env` 添加 `PASEO_AGY_ACP_PROXY_URL`：
 
 | Provider | 各自的 `env` 字段 | 示例值 |
 | --- | --- | --- |
 | Antigravity Pro | `PASEO_AGY_ACP_PROXY_URL` | `http://pro-proxy.example:8080` |
 | Antigravity Max | `PASEO_AGY_ACP_PROXY_URL` | `socks5h://max-proxy.example:1080` |
 
-填了这个值，适配器就为内核设置大小写两套 `HTTP_PROXY`、`HTTPS_PROXY`，合并原有的 `NO_PROXY` 和 `no_proxy`，并补上 `localhost`、`127.0.0.1`、`::1`，让本机 MCP 继续直连。若旁路列表里有 `*` 或目标服务的域名，想让该目标走代理时应先移除对应项。留空则沿用现有环境。重载 Paseo 配置后，新建 agent 才会用新设置。
+设置后，适配器会为内核和 `--login` 注入大小写两套 `HTTP_PROXY` / `HTTPS_PROXY`，合并原有 `NO_PROXY` / `no_proxy`，并保留 `localhost`、`127.0.0.1`、`::1` 让本地 MCP 直连。
 
-手动登录时，在 daemon 主机的终端中设置同一个代理和该 Provider 的原登录目录（如果原来用的是 `GEMINI_HOME`，就设置同一个值），再运行 `paseo-agy-acp --login`。该设置也覆盖 `--usage` 启动的内核；浏览器授权页、内核准备时下载文件、其他应用各用自己的网络配置。需要让代理解析域名时，优先选 `socks5h://`；部分客户端会把 `socks5://` 的域名交给本机解析。
-
-在 daemon 主机上，用与每个 Provider 相同的环境分别运行 `paseo-agy-acp --check-egress`（需要 curl）。命令向 `https://api.ipify.org/` 发出一次 HTTPS 请求，只显示对方看到的 IPv4 或 IPv6。也可以在参数后追加自有的 HTTPS 回显地址，响应正文只需包含一个 IP。这个结果遵循旁路设置，只证明到回显站的路径。要验收实际模型流量，每个 Provider 各开一个新会话，再到对应代理的连接日志核对。代理凭据请留在私有配置里，不要放进命令参数、共享日志或截图。
+在 daemon 主机上，用与每个 Provider 相同的环境运行 `paseo-agy-acp --check-egress`（需要 `curl`）即可核对可见出口 IP。
 
 <!-- readme:operations -->
 ## 运维与验收
 
-从含全局排队的版本迁移时，请移除 `AGY_ACP_ADMISSION_*` 与 `AGY_ACP_STATE_DIR`。旧账本文件留在磁盘上不再读取，原 `agy-acp-prepare-state` 命令也已移除。账号额度、上游 429/502/503 响应及生成耗时仍由上游服务决定。
-
-从 2.9.2 升级至 2.10.0 会将托管内核由 1.5.0 替换为 1.5.2，旧的 1.5.0 兼容收据不可复用。升级或重新构建后，请先在终端运行 `paseo-agy-acp --prepare-kernel` 并等待完成，再执行 Provider 诊断（源码检出请使用 `node "dist/ACP Connector/main.js" --prepare-kernel`）。首次准备可能耗时数分钟，超出 Paseo 诊断初始化的 20 秒超时限制。运行中的会话将继续使用原已加载的内核。
-
-适配器在 ACP 回包中发送分组 `configOptions`，省略旧扁平 `models` 列表；Paseo 0.18.1 插件 SDK 会展开这些选项。有原生档位的模型（如 Gemini、账号实际提供的 Claude 5.5）使用内核报告的真实档位。Gemini 4 Neon 和 Hydrogen 的 Extra High 原样转发。固定档显示逻辑曾在旧版客户端接法验证；在 0.18.1 配套插件下的行为见上表。Linux x86_64 托管兼容层也恢复上游账号目录实际提供的受支持第三方模型，不更改客户端身份。仅在兼容模块和补丁配方均匹配时复用内核缓存。模型可用性仍以上游账号目录为准。
+升级或重构建后，请先在终端执行 `paseo-agy-acp --prepare-kernel`，避免首次下载超出 Paseo 的 20 秒诊断超时；随后带上各 Provider 的 `GEMINI_HOME` 运行 `paseo-agy-acp --doctor`，确认 `checksumVerified: true` 与 `isolation.isolated: true`（包含非空 `mcp_config.json` 的 `0600` 权限审计）。
 
 - [旧排队配置迁移](docs/operations/admission.md)
 - [轻量适配器验收](docs/operations/lightweight-adapter.md)
-- [内核包装器运维](docs/operations/official-kernel-compat-runbook.md)
+- [内核包装器运维（v2 历史参考）](docs/operations/official-kernel-compat-runbook.md)
 - [Paseo 客户端验收](docs/operations/paseo-adapter-verification.md)
 - [分组模型的真实账号验收](docs/operations/2026-11-22-grouped-model-acceptance.md)
 - [跨主机验收](docs/operations/paseo-cross-host-e2e.md)
 - [npm 发布](docs/operations/npm-publishing.md)
 - [插件随 Release 发布、安装与升级](docs/operations/plugin-releases.md)
-
-自 2.11.1 起，Paseo「使用情况」已移除 Antigravity ACP 用量卡片。已安装 2.11.0 插件的用户需同步升级适配器和插件，才能移除旧用量来源。[升级指南](docs/operations/paseo-quota.md#已安装-2110-用户的升级步骤)
 
 <!-- readme:development -->
 ## 开发验证
@@ -386,13 +461,7 @@ npm run test:paseo-provider
 npm run test:paseo-client
 ```
 
-客户端测试基于验收指南中锁定的 Paseo 客户端夹具与模拟内核。如需使用真实账号对比官方内核与适配器，可另行运行探针脚本：
-
-```bash
-node scripts/compare-kernel.mjs --run --kernel /absolute/path/agy_acp_server.par --concurrency 4 --groups native,adapter
-```
-
-两组使用同一模型并消耗当前账号额度。脚本会拒绝工具权限、遇异常即停并清理自建进程；报告仅记录耗时与状态，不包含模型输出或原始错误。历史证据存放在 `docs/research/` 与 `docs/design/`。
+客户端测试基于锁定的 Paseo 夹具与模拟 ACP 内核。历史研究与设计记录存放在 `docs/research/` 与 `docs/design/`。
 
 <!-- readme:license -->
 ## License

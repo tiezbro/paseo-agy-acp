@@ -41,12 +41,18 @@ export function extractCwd(
   return cwd || environment.PASEO_AGENT_CWD?.trim() || undefined;
 }
 
-/** 官方 1.4.5 原生 append 是会话快照；默认动态模式继续逐轮读取。 */
+/**
+ * 1.5.29 默认优先使用原生 `_meta.antigravity.systemPrompt.append`，避免污染用户提示或打断斜杠命令；
+ * 可通过 `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT=0` 或 `paseo-agy-acp.json` 的 `nativeSystemContext: false` 退回逐轮注入。
+ */
 export class PaseoSessionContext {
   #nativeSupported = false;
   readonly #nativeSessions = new Set<string>();
 
-  constructor(private readonly environment: NodeJS.ProcessEnv = process.env) {}
+  constructor(
+    private readonly environment: NodeJS.ProcessEnv = process.env,
+    private readonly nativeOverride?: boolean
+  ) {}
 
   observeInitialize(result: unknown): void {
     const capabilities = isRecord(result) && isRecord(result.agentCapabilities) ? result.agentCapabilities : {};
@@ -55,8 +61,17 @@ export class PaseoSessionContext {
     this.#nativeSupported = isRecord(agy.systemPrompt) && agy.systemPrompt.append === true;
   }
 
+  #shouldUseNative(): boolean {
+    if (!this.#nativeSupported) return false;
+    const rawEnv = this.environment.PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT?.trim();
+    if (rawEnv === "0") return false;
+    if (rawEnv === "1") return true;
+    if (this.nativeOverride !== undefined) return this.nativeOverride;
+    return true;
+  }
+
   async prepareSession(params: unknown): Promise<{ params: unknown; native: boolean }> {
-    const native = this.#nativeSupported && this.environment.PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT === "1";
+    const native = this.#shouldUseNative();
     if (!native || !isRecord(params)) return { params, native: false };
     const append = await readPaseoDaemonAppendSystemPrompt(this.environment);
     if (!append) return { params, native: true };
@@ -66,9 +81,19 @@ export class PaseoSessionContext {
     const prior = typeof systemPrompt.append === "string" ? systemPrompt.append : "";
     return {
       native: true,
-      params: { ...params, _meta: { ...meta, antigravity: { ...agy, systemPrompt: {
-        ...systemPrompt, append: [prior, append].filter(Boolean).join("\n\n")
-      } } } }
+      params: {
+        ...params,
+        _meta: {
+          ...meta,
+          antigravity: {
+            ...agy,
+            systemPrompt: {
+              ...systemPrompt,
+              append: [prior, append].filter(Boolean).join("\n\n")
+            }
+          }
+        }
+      }
     };
   }
 

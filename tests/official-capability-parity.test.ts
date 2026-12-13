@@ -42,19 +42,23 @@ describe("official capability transport parity", () => {
     } finally { await h.close(); }
   });
 
-  it.each(["session/new", "session/load", "session/resume", "session/set_config_option"])(
-    "describes official mode permission policy in %s without changing mode ids", async method => {
+  it.each(["session/new", "session/load", "session/resume", "session/fork", "session/set_config_option"])(
+    "describes official 1.5.29 mode permission policy in %s without changing mode ids or autoReview metadata", async method => {
       const h = harness();
       try {
         h.send({ jsonrpc: "2.0", id: 11, method, params: { sessionId: "s", cwd: process.cwd(), mcpServers: [] } });
         await vi.waitFor(() => expect(h.toKernel).toContainEqual(expect.objectContaining({ id: 11 })));
-        const modes = ["default", "auto_edit", "yolo", "future_mode"].map(id => ({ id, name: id, _meta: { vendor: "kept" } }));
+        const modes = ["default", "accept-edits", "plan", "auto", "future_mode"].map(id => ({
+          id,
+          name: id,
+          _meta: id === "auto" ? { vendor: "kept", autoReview: true } : { vendor: "kept" }
+        }));
         const result = { sessionId: "s", modes: { currentModeId: "default", availableModes: modes },
           configOptions: [{ id: "mode", category: "mode", type: "select", currentValue: "default",
             options: modes.map(({ id, ...rest }) => ({ ...rest, value: id })) }] };
         h.reply({ jsonrpc: "2.0", id: 11, result });
-        const policies = [false, false, true, undefined];
-        const expectedModes = modes.map((mode, index) => ({ ...mode, _meta: { vendor: "kept",
+        const policies = [true, true, true, true, undefined];
+        const expectedModes = modes.map((mode, index) => ({ ...mode, _meta: { ...mode._meta,
           ...(policies[index] === undefined ? {} : { "paseo.dev/unattended": policies[index] }) } }));
         expect(h.toClient).toContainEqual({ jsonrpc: "2.0", id: 11, result: { ...result,
           modes: { ...result.modes, availableModes: expectedModes },
@@ -137,7 +141,7 @@ describe("official capability transport parity", () => {
     }
   );
 
-  it.each(["session/new", "session/load", "session/resume"])("preserves additional directories and native context on %s", async method => {
+  it.each(["session/new", "session/load", "session/resume", "session/fork"])("preserves additional directories and native context on %s", async method => {
     const h = harness();
     try {
       const params = { sessionId: "s", cwd: process.cwd(), additionalDirectories: ["/extra/project"], mcpServers: [],
@@ -145,7 +149,14 @@ describe("official capability transport parity", () => {
       h.send({ jsonrpc: "2.0", id: 4, method, params });
       await vi.waitFor(() => expect(h.toKernel).toContainEqual(expect.objectContaining({ id: 4, method,
         params: expect.objectContaining({ sessionId: "s", cwd: params.cwd,
-          additionalDirectories: params.additionalDirectories, _meta: params._meta }) })));
+          additionalDirectories: params.additionalDirectories,
+          _meta: {
+            custom: true,
+            antigravity: {
+              systemPrompt: { append: "native context" },
+              eagerMcpServers: ["paseo_skills"]
+            }
+          } }) })));
       h.reply({ jsonrpc: "2.0", id: 4, result: { sessionId: "s", _meta: { antigravity: { tier: "test" } } } });
       expect(h.toClient).toContainEqual({ jsonrpc: "2.0", id: 4,
         result: { sessionId: "s", _meta: { antigravity: { tier: "test" } } } });

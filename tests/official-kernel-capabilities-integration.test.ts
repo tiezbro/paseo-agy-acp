@@ -56,10 +56,11 @@ describe("proxy 能力与技能 MCP 闭环", () => {
   });
 
   it.each([
-    { supported: true, enabled: true },
-    { supported: false, enabled: true },
-    { supported: true, enabled: false }
-  ])("原生 context $supported，开关 $enabled：metadata协商、会话绑定和真实技能资源读取", async ({ supported, enabled }) => {
+    { supported: true, enabled: true, envMode: undefined },
+    { supported: true, enabled: true, envMode: "1" },
+    { supported: false, enabled: true, envMode: "1" },
+    { supported: true, enabled: false, envMode: "0" }
+  ])("原生 context $supported，开关 $enabled (env=$envMode)：metadata协商、会话绑定和真实技能资源读取", async ({ supported, enabled, envMode }) => {
     const native = supported && enabled;
     const home = await mkdtemp(path.join(os.tmpdir(), "paseo-capabilities-"));
     const stateDir = path.join(home, "agents/workspace");
@@ -71,7 +72,7 @@ describe("proxy 能力与技能 MCP 闭环", () => {
     await writeContext("daemon-original");
     await writeFile(path.join(skillDir, "SKILL.md"), "---\nname: example\ndescription: example skill\n---\nread resource.txt", "utf8");
     await writeFile(path.join(skillDir, "resource.txt"), "verified-resource", "utf8");
-    const h = capabilityHarness({ HOME: home, PASEO_HOME: home, PASEO_AGENT_ID: "agent", ...(enabled ? { PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT: "1" } : {}) });
+    const h = capabilityHarness({ HOME: home, PASEO_HOME: home, PASEO_AGENT_ID: "agent", ...(envMode !== undefined ? { PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT: envMode } : {}) });
     let endpoint: string | undefined;
     try {
       h.send(1, "initialize", { protocolVersion: 1, clientCapabilities: {} });

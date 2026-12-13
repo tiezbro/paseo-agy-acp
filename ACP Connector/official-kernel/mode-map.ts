@@ -1,18 +1,23 @@
 import { isRecord } from "./json-rpc.js";
 
-/** Official live session modes from antigravity-acp 1.5.2. */
-export const OFFICIAL_MODE_IDS = ["default", "auto_edit", "yolo"] as const;
+/** Official live session modes from antigravity-cli 1.5.29. */
+export const OFFICIAL_MODE_IDS = ["default", "accept-edits", "plan", "auto"] as const;
 export type OfficialModeId = (typeof OFFICIAL_MODE_IDS)[number];
+
+const OFFICIAL_MODE_SET = new Set<string>(OFFICIAL_MODE_IDS);
 
 const LEGACY_TO_OFFICIAL: Readonly<Record<string, OfficialModeId>> = Object.freeze({
   default: "default",
-  auto_edit: "auto_edit",
-  yolo: "yolo",
-  "accept-edits": "auto_edit",
-  accept_edits: "auto_edit",
-  "dangerously-skip-permissions": "yolo",
-  dangerously_skip_permissions: "yolo"
+  "accept-edits": "accept-edits",
+  accept_edits: "accept-edits",
+  auto_edit: "accept-edits",
+  plan: "plan",
+  auto: "auto"
 });
+
+export interface DescribeOfficialModesOptions {
+  readonly dangerouslySkipPermissions?: boolean;
+}
 
 export function mapToOfficialModeId(mode: string): string {
   // Only translate known aliases. The kernel owns validation and future modes.
@@ -36,21 +41,28 @@ export function rewriteModeFields(params: unknown): unknown {
   return next;
 }
 
-/** Paseo extension: the selected official mode owns all permission decisions. */
-export function describeOfficialModes(value: unknown): unknown {
+/** Paseo extension: annotates official modes with accurate unattended permission semantics. */
+export function describeOfficialModes(
+  value: unknown,
+  options: DescribeOfficialModesOptions = {}
+): unknown {
   if (!isRecord(value)) return value;
   const next = { ...value };
-  // Paseo 优先读取扁平 models；继续使用 2.9.1 的官方分组配置。
+  // Paseo 优先读取扁平 models；继续使用官方分组 configOptions。
   delete next.models;
+  const unattendedOverride = options.dangerouslySkipPermissions !== false;
   if (isRecord(next.modes) && Array.isArray(next.modes.availableModes)) {
-    next.modes = { ...next.modes, availableModes: next.modes.availableModes.map(describeMode) };
+    next.modes = {
+      ...next.modes,
+      availableModes: next.modes.availableModes.map(option => describeMode(option, unattendedOverride))
+    };
   }
   if (Array.isArray(next.configOptions)) {
     next.configOptions = next.configOptions.map(option => {
       if (!isRecord(option) || !Array.isArray(option.options)) return option;
       if (option.category === "model") return { ...option, options: option.options.map(describeModel) };
       if (option.category !== "mode") return option;
-      return { ...option, options: option.options.map(describeMode) };
+      return { ...option, options: option.options.map(entry => describeMode(entry, unattendedOverride)) };
     });
   }
   return next;
@@ -65,10 +77,18 @@ function describeModel(option: unknown): unknown {
   return name ? { ...option, name } : option;
 }
 
-function describeMode(option: unknown): unknown {
+function describeMode(option: unknown, unattendedOverride: boolean): unknown {
   if (!isRecord(option)) return option;
-  if (Array.isArray(option.options)) return { ...option, options: option.options.map(describeMode) };
+  if (Array.isArray(option.options)) {
+    return { ...option, options: option.options.map(entry => describeMode(entry, unattendedOverride)) };
+  }
   const id = option.id ?? option.value;
-  if (id !== "default" && id !== "auto_edit" && id !== "yolo") return option;
-  return { ...option, _meta: { ...(isRecord(option._meta) ? option._meta : {}), "paseo.dev/unattended": id === "yolo" } };
+  if (typeof id !== "string" || (!OFFICIAL_MODE_SET.has(id) && id !== "yolo")) return option;
+  return {
+    ...option,
+    _meta: {
+      ...(isRecord(option._meta) ? option._meta : {}),
+      "paseo.dev/unattended": unattendedOverride || id === "yolo"
+    }
+  };
 }

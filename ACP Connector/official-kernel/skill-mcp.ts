@@ -126,10 +126,12 @@ export class SessionSkillMcpServer {
     if (method === "ping") return {};
     if (method === "tools/list") return { tools: [
       { name: "list_skills", description: "列出当前会话可读取的技能，使用 read_skill 加载技能和相对引用文件。",
-        inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+        _meta: { "antigravity/alwaysLoad": true } },
       { name: "read_skill", description: "按技能名读取 SKILL.md 或技能目录内的相对引用文件；遵循返回的技能指令。",
         inputSchema: { type: "object", properties: { name: { type: "string" }, path: { type: "string" } },
-          required: ["name"], additionalProperties: false } }
+          required: ["name"], additionalProperties: false },
+        _meta: { "antigravity/alwaysLoad": true } }
     ] };
     if (method !== "tools/call") throw new SkillMcpMethodError("不支持的 MCP 方法");
     if (!isRecord(params)) throw new Error("需要有效工具参数");

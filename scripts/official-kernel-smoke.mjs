@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const packageVersion = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
 const cli = path.join(root, "dist/ACP Connector/main.js");
 const officialBin =
   process.env.PASEO_AGY_ACP_OFFICIAL_BIN ??
   path.join(
     process.env.HOME ?? "",
-    ".local/opt/agy-acp-server-1.4.5/agy-acp-server-canary"
+    ".local/opt/antigravity-cli-1.5.29/antigravity"
   );
 
 const child = spawn(process.execPath, [cli], {
@@ -67,7 +69,7 @@ child.stderr.on("data", (chunk) => stderr.push(chunk));
 try {
   const initialized = await request(1, "initialize", {
     protocolVersion: 1,
-    clientInfo: { name: "official-kernel-smoke", version: "2.13.0" },
+    clientInfo: { name: "official-kernel-smoke", version: packageVersion },
     clientCapabilities: {
       fs: { readTextFile: false, writeTextFile: false },
       terminal: true
@@ -78,8 +80,8 @@ try {
   if (agentInfo.name !== "agy-acp") {
     throw new Error(`expected product identity agy-acp, got ${JSON.stringify(agentInfo)}`);
   }
-  if (agentInfo.version !== "2.13.0") {
-    throw new Error(`expected version 2.13.0, got ${agentInfo.version}`);
+  if (agentInfo.version !== packageVersion) {
+    throw new Error(`expected version ${packageVersion}, got ${agentInfo.version}`);
   }
 
   const created = await request(2, "session/new", {

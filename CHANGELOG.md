@@ -2,6 +2,39 @@
 
 All notable changes to `paseo-agy-acp` are recorded here.
 
+## 3.0.0 - 2026-12-13
+
+### Breaking Changes
+
+- **Official `antigravity-cli` `1.5.29` Kernel:** Upgraded the pinned managed kernel from legacy Python `agy_acp_server.par` `1.5.2` to the official ACP Registry `antigravity-acp` `1.5.29` Go single-binary CLI (`antigravity acp --process-per-session`), installed under `~/.local/opt/antigravity-cli-1.5.29/` with SHA-256 checksum verification (`install-receipt.json`) across all 6 platforms (Linux/macOS/Windows x64 & arm64).
+- **Retired v2 Compatibility Layer & Shims:** Removed the Linux x64 Python `.par` compatibility patcher (`paseo_model_compat.py`, `agy-acp-prepare-official-kernel-compat`), fixed-effort display shim, carousel/system-message rewriters, and stderr kernel-event observer.
+- **Retired `--usage` Command:** Removed `paseo-agy-acp --usage`; invoking it now prints migration guidance and exits with code 1. Session context and token usage flow natively via `usage_update` notifications into Paseo 0.18.1+.
+- **Retired `disableSubagents` Config:** Removed v2.13.0 `$GEMINI_HOME/antigravity-acp/config.json` (`disableSubagents`). Presence of that legacy file now fails fast with a clear v3.0.0 migration error pointing to `<GEMINI_HOME>/paseo-agy-acp.json`.
+
+### Added
+
+- **Mandatory 4-Layer Multi-Account Isolation (`isolation.ts`):**
+  - Layer 1: Always translates `GEMINI_HOME` to `--gemini-dir <abs>`, enforces validated relative `--app-data-dir <name>` (default `"antigravity-cli"`), and passes `--disable-telemetry` by default.
+  - Layer 2: Pre-creates isolated directories with `0700` permissions on POSIX without copying host state so each account mints an independent `installation_id`, and proactively tightens existing `mcp_config.json` to `0600` on startup.
+  - Layer 3: Strips Linux desktop keyring env vars (`DBUS_SESSION_BUS_ADDRESS`, `GNOME_KEYRING_CONTROL`, `GNOME_KEYRING_PID`, `KWALLET_FOLDER`) from kernel and `--login` processes so OAuth credentials stay strictly under `<GEMINI_HOME>/<appDataDir>/antigravity-oauth-token`.
+  - Layer 4: Retains per-provider `PASEO_AGY_ACP_PROXY_URL` (`HTTP_PROXY`/`HTTPS_PROXY` + loopback `NO_PROXY`) and `--check-egress`.
+- **`--doctor` Isolation & Integrity Audit:** Extended `--doctor` and `--prepare-kernel` output to report `kernelVersion: "1.5.29"`, `checksumVerified`, and `isolation` health (verifying isolated directory setup, `installation_id` presence, and `0600` permissions on non-empty `mcp_config.json`).
+- **Declarative Per-Provider Config (`<GEMINI_HOME>/paseo-agy-acp.json` / `PASEO_AGY_ACP_CONFIG`):** Added strict schema support for `dangerouslySkipPermissions` (default **`true`** out of the box; set `false` per provider to require interactive prompts), `appDataDir`, `sandbox`, `disableTelemetry`, `addDirs`, `agent`, `eagerMcpServers`, `forceAllToolsEager`, and `nativeSystemContext`.
+- **Native `1.5.29` ACP Features:**
+  - Native permission modes (`default`, `accept-edits`, `plan`, `auto`) preserving `_meta.autoReview`, with legacy `auto_edit`/`yolo` normalization and default `--dangerously-skip-permissions` unattended handling.
+  - Full `session/fork` lifecycle support with parent `cwd` fallback and independent per-fork `paseo_skills` tokens.
+  - Native `_meta.antigravity.systemPrompt.append` enabled by default when advertised by the kernel (opt-out via `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT=0` or `nativeSystemContext: false`).
+  - Eager `paseo_skills` loading via `_meta.antigravity.eagerMcpServers` and `_meta: { "antigravity/alwaysLoad": true }` on `list_skills` / `read_skill`.
+  - Zero-mutation `session/update` relay preserving `messageId`, `usage_update`, `_meta.autoReview`, and multimodal blocks.
+  - Native `antigravity acp --login` under 4-layer isolation and configured proxy egress.
+  - POSIX detached process-group teardown (`terminateKernelProcess`) on shutdown and cancellation timeout.
+
+### Upgrade
+
+- Run `paseo-agy-acp --prepare-kernel` to install and verify `antigravity-cli 1.5.29`.
+- Run `GEMINI_HOME=<provider-dir> paseo-agy-acp --login` once per isolated account to populate `<GEMINI_HOME>/antigravity-cli/antigravity-oauth-token`.
+- Run `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor` to verify `ready: true`, `checksumVerified: true`, and `isolation.isolated: true`.
+
 ## 2.13.0 - 2026-11-30
 
 ### Added

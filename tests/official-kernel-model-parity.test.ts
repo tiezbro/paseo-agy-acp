@@ -595,7 +595,15 @@ describe("official kernel model parity acceptance harness", () => {
 
     expect(result.status).toBe(0);
     expect(result.receipt).toMatchObject({ ok: true, adapter: "product", target: "stable-wrapper" });
-    expect(readFileSync(wrapper.wrapperArgsPath, "utf8").trim()).toBe("");
+    const wrapperArgs = readFileSync(wrapper.wrapperArgsPath, "utf8")
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean);
+    expect(wrapperArgs.slice(0, 2)).toEqual(["acp", "--process-per-session"]);
+    expect(wrapperArgs).toContain("--gemini-dir");
+    expect(wrapperArgs).toContain("--app-data-dir");
+    expect(wrapperArgs).toContain("antigravity-cli");
+    expect(wrapperArgs).toContain("--disable-telemetry");
   });
 
   it("bounds timeout paths, redacts child diagnostics, and tears down a child process group", async () => {

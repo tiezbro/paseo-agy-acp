@@ -2,71 +2,73 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  renameSync
-} from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { digestPatchPlan, OfficialKernelCompatLifecycle } from "./kernel-compat-lifecycle.js";
-import { PRODUCTION_KERNEL_COMPAT_PINS } from "./kernel-compat-pins.js";
-import { RC01_KERNEL_COMPAT_PATCH_PLAN } from "./kernel-compat-rc01-recipe.js";
 
-const MANAGED_ARTIFACT_PREFIX = "1.5.2-f472860b79c4-";
+export const OFFICIAL_KERNEL_VERSION = "1.5.29";
+const OFFICIAL_RELEASE_TAG = "1.5.29-4984632496750592";
+const RECEIPT_FILENAME = "install-receipt.json";
 
 export interface OfficialKernelDownload {
   readonly id: string;
   readonly url: string;
   readonly sha256: string;
+  readonly format: "tar.gz" | "binary";
   readonly binaryName: string;
-  readonly compat: boolean;
+}
+
+export interface ManagedKernelReceipt {
+  readonly schemaVersion: 1;
+  readonly kernelVersion: string;
+  readonly platformId: string;
+  readonly archiveSha256: string;
+  readonly binaryName: string;
+  readonly binarySha256: string;
 }
 
 const OFFICIAL_KERNEL_DOWNLOADS: Readonly<Record<string, OfficialKernelDownload>> = Object.freeze({
   "linux-x64": Object.freeze({
     id: "linux-x64",
-    url: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-x86_64.zip",
-    sha256: "99dd8612450805011619d7b8447ce374c289e00549d8557f36790e1dd6256852",
-    binaryName: "agy_acp_server.par",
-    compat: true
+    url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/linux-x64/cli_linux_x64.tar.gz`,
+    sha256: "617ab53be8c77ad6c496ca9d3d108f569612b82785d639c69c45b0075b263555",
+    format: "tar.gz",
+    binaryName: "antigravity"
   }),
   "linux-arm64": Object.freeze({
     id: "linux-arm64",
-    url: "https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.5.2-linux-arm64.zip",
-    sha256: "e729e05ef54ef0763e48900032466b47fa7c9939cde257f93ba49410ab577acb",
-    binaryName: "agy_acp_server.par",
-    compat: false
+    url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/linux-arm/cli_linux_arm64.tar.gz`,
+    sha256: "b9669b72775e0fe604ae71389b2b4fd34bf4a0dc8ed4edae7806349a677a6a20",
+    format: "tar.gz",
+    binaryName: "antigravity"
   }),
   "darwin-arm64": Object.freeze({
     id: "darwin-arm64",
-    url: "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.2-darwin-arm64.zip",
-    sha256: "123a16d5c40a8ac99e20f01a62b68dd860fd96b1c528dfb8eaa37ca8733d4845",
-    binaryName: "agy_acp_server.par",
-    compat: false
+    url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/darwin-arm/cli_mac_arm64.tar.gz`,
+    sha256: "66fd36a9d337ab7328d1c5fc617724c2bc1e4cd42918c4cb59dcaa8e4c26e664",
+    format: "tar.gz",
+    binaryName: "antigravity"
   }),
   "darwin-x64": Object.freeze({
     id: "darwin-x64",
-    url: "https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.5.2-darwin-x86_64.zip",
-    sha256: "92addb5580577b5356d35484d72d1a113d9c5312ad766bcb304983aa8e3fbb06",
-    binaryName: "agy_acp_server.par",
-    compat: false
+    url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/darwin-x64/cli_mac_x64.tar.gz`,
+    sha256: "3a7daf4897fca675e52cba96a81a94feb8f62d78812b22c27d80621f3acecf5d",
+    format: "tar.gz",
+    binaryName: "antigravity"
   }),
   "win32-x64": Object.freeze({
     id: "win32-x64",
-    url: "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.2-windows-x86_64.zip",
-    sha256: "5cbadd4f4df698572473d8890fc26ec2dc1724501f06e3a963941daec2bd21d6",
-    binaryName: "agy_acp_server.exe",
-    compat: false
+    url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/windows-x64/cli_windows_x64.exe`,
+    sha256: "1e6bc614f11310a6c6e9c6d643d3309f071d7d9f099e7e24c9007f0fea59e88c",
+    format: "binary",
+    binaryName: "cli_windows_x64.exe"
   }),
   "win32-arm64": Object.freeze({
     id: "win32-arm64",
-    url: "https://dl.google.com/agy-extensions/releases/windows/agy-acp-server-1.5.2-windows-arm64.zip",
-    sha256: "8a4b2ea8df2ffefae33309348752e9119d21a6d36090c0eb48631c2e8f5781ab",
-    binaryName: "agy_acp_server.exe",
-    compat: false
+    url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/windows-arm/cli_windows_arm64.exe`,
+    sha256: "be5ea15ffb58c82f7f59ee028b0d59bde28e9ef18287671c6325810d4573fb59",
+    format: "binary",
+    binaryName: "cli_windows_arm64.exe"
   })
 });
 
@@ -76,21 +78,25 @@ export function officialKernelDownload(
 ): OfficialKernelDownload {
   const download = OFFICIAL_KERNEL_DOWNLOADS[`${platform}-${arch}`];
   if (download === undefined) {
-    throw new Error(`no official Antigravity ACP 1.5.2 download for ${platform} ${arch}`);
+    throw new Error(`no official Antigravity ACP ${OFFICIAL_KERNEL_VERSION} download for ${platform} ${arch}`);
   }
   return download;
 }
 
 export function managedOfficialKernelRoot(home = homedir()): string {
-  return path.join(home, ".local", "opt", "agy-acp-server-1.5.2");
+  return path.join(home, ".local", "opt", `antigravity-cli-${OFFICIAL_KERNEL_VERSION}`);
 }
 
-export function managedCompatRoot(home = homedir()): string {
-  return path.join(home, ".local", "opt", "paseo-agy-acp-kernel-compat");
+export function managedOfficialBinaryPath(
+  home = homedir(),
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch
+): string {
+  return path.join(managedOfficialKernelRoot(home), officialKernelDownload(platform, arch).binaryName);
 }
 
-export function managedStableWrapper(home = homedir()): string {
-  return path.join(managedCompatRoot(home), "agy-acp-kernel-compat-active");
+export function managedInstallReceiptPath(root: string): string {
+  return path.join(root, RECEIPT_FILENAME);
 }
 
 export function usesManagedOfficialKernel(configured: string | undefined, home = homedir()): boolean {
@@ -98,12 +104,43 @@ export function usesManagedOfficialKernel(configured: string | undefined, home =
   if (value.length === 0) return true;
   const normalized = path.resolve(value);
   const managed = [
-    managedStableWrapper(home),
+    path.join(managedOfficialKernelRoot(home), "antigravity"),
+    path.join(managedOfficialKernelRoot(home), "cli_windows_x64.exe"),
+    path.join(managedOfficialKernelRoot(home), "cli_windows_arm64.exe"),
+    // Legacy v2 managed paths auto-upgrade to managed 1.5.29.
+    path.join(home, ".local", "opt", "paseo-agy-acp-kernel-compat", "agy-acp-kernel-compat-active"),
+    path.join(home, ".local", "opt", "agy-acp-server-1.5.2", "agy-acp-server-canary"),
     path.join(home, ".local", "opt", "agy-acp-server-1.4.5", "agy-acp-server-canary"),
-    path.join(managedOfficialKernelRoot(home), "agy-acp-server-canary"),
     path.join(home, ".local", "opt", "agy-acp-server-agy_acp_server_20260818_01_RC01", "agy-acp-server-canary")
   ];
   return managed.includes(normalized);
+}
+
+export async function verifyManagedKernelReceipt(
+  root: string,
+  download: OfficialKernelDownload
+): Promise<boolean> {
+  const binaryPath = path.join(root, download.binaryName);
+  const receiptPath = managedInstallReceiptPath(root);
+  if (!existsSync(binaryPath) || !existsSync(receiptPath)) return false;
+  try {
+    const parsed = JSON.parse(await readFile(receiptPath, "utf8")) as Partial<ManagedKernelReceipt>;
+    if (
+      parsed.schemaVersion !== 1 ||
+      parsed.kernelVersion !== OFFICIAL_KERNEL_VERSION ||
+      parsed.platformId !== download.id ||
+      parsed.archiveSha256 !== download.sha256 ||
+      parsed.binaryName !== download.binaryName ||
+      typeof parsed.binarySha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(parsed.binarySha256)
+    ) {
+      return false;
+    }
+    if (download.format === "binary" && parsed.binarySha256 !== download.sha256) return false;
+    return (await sha256File(binaryPath)) === parsed.binarySha256;
+  } catch {
+    return false;
+  }
 }
 
 export async function ensureManagedOfficialKernel(environment: NodeJS.ProcessEnv = process.env): Promise<string> {
@@ -113,38 +150,36 @@ export async function ensureManagedOfficialKernel(environment: NodeJS.ProcessEnv
   const download = officialKernelDownload();
   const officialRoot = managedOfficialKernelRoot(home);
   return withManagedKernelInstallLock(`${officialRoot}.install-lock`, async () => {
-    if (download.compat) {
-      const wrapper = managedStableWrapper(home);
-      if (await currentManagedWrapper(home)) return wrapper;
-      await ensureOfficialPayload(officialRoot, download);
-      const lifecycle = new OfficialKernelCompatLifecycle({ stateRoot: managedCompatRoot(home) });
-      const prepared = await lifecycle.prepare({
-        parPath: path.join(officialRoot, download.binaryName),
-        externalHarnessPath: path.join(officialRoot, "localharness_external"),
-        compatModulePath: compatModulePath(),
-        patchPlan: RC01_KERNEL_COMPAT_PATCH_PLAN
-      });
-      await lifecycle.activate(prepared.artifactId);
-      process.stderr.write(`paseo-agy-acp is using the managed 1.5.2 kernel at ${wrapper}\n`);
-      return wrapper;
+    const binaryPath = path.join(officialRoot, download.binaryName);
+    if (await verifyManagedKernelReceipt(officialRoot, download)) {
+      return binaryPath;
     }
-    return ensureStockOfficialBinary(officialRoot, download);
+    await installOfficialPayload(officialRoot, download);
+    process.stderr.write(`paseo-agy-acp is using the managed ${OFFICIAL_KERNEL_VERSION} kernel at ${binaryPath}\n`);
+    return binaryPath;
   });
 }
 
-/** 跨进程互斥覆盖下载、prepare 和 activate；只回收确认已退出的本机进程锁。 */
-export async function withManagedKernelInstallLock<T>(lockPath: string, action: () => Promise<T>, timeoutMs = 180_000): Promise<T> {
+/** 跨进程互斥覆盖下载、解压与收据写入；只回收确认已退出的本机进程锁。 */
+export async function withManagedKernelInstallLock<T>(
+  lockPath: string,
+  action: () => Promise<T>,
+  timeoutMs = 180_000
+): Promise<T> {
   await mkdir(path.dirname(lockPath), { recursive: true, mode: 0o755 });
   const deadline = Date.now() + timeoutMs;
   while (true) {
     try {
       await mkdir(lockPath, { mode: 0o700 });
-      try { await writeFile(path.join(lockPath, "owner.json"), JSON.stringify({ pid: process.pid }), "utf8"); }
-      catch (error) { await rm(lockPath, { recursive: true, force: true }); throw error; }
+      try {
+        await writeFile(path.join(lockPath, "owner.json"), JSON.stringify({ pid: process.pid }), "utf8");
+      } catch (error) {
+        await rm(lockPath, { recursive: true, force: true });
+        throw error;
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      // 回收者自身互斥并重读 owner，避免旧等待者误删随后新建的锁。
       const reaper = `${lockPath}.reaper`;
       let reaping = false;
       try {
@@ -152,114 +187,106 @@ export async function withManagedKernelInstallLock<T>(lockPath: string, action: 
         reaping = true;
         const owner = JSON.parse(await readFile(path.join(lockPath, "owner.json"), "utf8")) as { pid?: unknown };
         if (typeof owner.pid === "number" && Number.isSafeInteger(owner.pid) && owner.pid > 0) {
-          try { process.kill(owner.pid, 0); }
-          catch (probe) {
+          try {
+            process.kill(owner.pid, 0);
+          } catch (probe) {
             if ((probe as NodeJS.ErrnoException).code === "ESRCH") {
               await rm(lockPath, { recursive: true, force: true });
             }
           }
         }
-      } catch { /* owner 正在写入、其他回收者工作或损坏时不擅自抢占。 */ }
-      finally { if (reaping) await rm(reaper, { recursive: true, force: true }); }
+      } catch {
+        // owner 正在写入、其他回收者工作或损坏时不擅自抢占。
+      } finally {
+        if (reaping) await rm(reaper, { recursive: true, force: true });
+      }
       if (Date.now() >= deadline) throw new Error("等待官方内核安装锁超时；请检查是否仍有安装进程运行");
       await delay(Math.min(100, Math.max(1, deadline - Date.now())));
     }
   }
-  try { return await action(); }
-  finally { await rm(lockPath, { recursive: true, force: true }); }
-}
-
-async function currentManagedWrapper(home: string): Promise<boolean> {
-  const lifecycle = new OfficialKernelCompatLifecycle({ stateRoot: managedCompatRoot(home) });
   try {
-    const status = await lifecycle.status();
-    const moduleDigest = await sha256File(compatModulePath());
-    const patchDigest = digestPatchPlan(RC01_KERNEL_COMPAT_PATCH_PLAN);
-    const expectedArtifactId = `${MANAGED_ARTIFACT_PREFIX}compat-v1-${moduleDigest.slice(0, 12)}-${patchDigest.slice(0, 12)}`;
-    return status.current?.verified === true && status.current.artifactId === expectedArtifactId && existsSync(managedStableWrapper(home));
-  } catch {
-    return false;
+    return await action();
+  } finally {
+    await rm(lockPath, { recursive: true, force: true });
   }
 }
 
-async function ensureStockOfficialBinary(root: string, download: OfficialKernelDownload): Promise<string> {
-  const binaryPath = path.join(root, download.binaryName);
-  if (!existsSync(binaryPath)) await ensureOfficialPayload(root, download);
-  process.stderr.write(`paseo-agy-acp is using the official 1.5.2 kernel at ${binaryPath}\n`);
-  return binaryPath;
-}
-
-async function ensureOfficialPayload(root: string, download: OfficialKernelDownload): Promise<void> {
-  mkdirSync(root, { recursive: true, mode: 0o755 });
-  const binaryPath = path.join(root, download.binaryName);
-  const harnessPath = path.join(root, "localharness_external");
-  if (download.compat && existsSync(binaryPath) && existsSync(harnessPath)) {
-    if (
-      (await sha256File(binaryPath)) === PRODUCTION_KERNEL_COMPAT_PINS.parSha256 &&
-      (await sha256File(harnessPath)) === PRODUCTION_KERNEL_COMPAT_PINS.externalHarnessSha256
-    ) {
-      return;
-    }
-  } else if (!download.compat && existsSync(binaryPath)) {
-    return;
-  }
+async function installOfficialPayload(root: string, download: OfficialKernelDownload): Promise<void> {
+  mkdirSync(path.dirname(root), { recursive: true, mode: 0o755 });
   const stage = await mkdtemp(`${root}.install-`);
-  const zipPath = path.join(stage, "agy-acp-server.zip.partial");
+  const partialPath = path.join(stage, download.format === "tar.gz" ? "antigravity-cli.tar.gz.partial" : `${download.binaryName}.partial`);
   try {
-    process.stderr.write(`Downloading the official Antigravity ACP kernel 1.5.2 for ${download.id}\n${download.url}\n`);
-    await downloadFile(download.url, zipPath);
-    if ((await sha256File(zipPath)) !== download.sha256) {
-      throw new Error(`official kernel archive checksum mismatch for ${download.id}`);
+    process.stderr.write(
+      `Downloading the official Antigravity ACP kernel ${OFFICIAL_KERNEL_VERSION} for ${download.id}\n${download.url}\n`
+    );
+    await downloadFile(download.url, partialPath);
+    const downloadedSha = await sha256File(partialPath);
+    if (downloadedSha !== download.sha256) {
+      throw new Error(`official kernel download checksum mismatch for ${download.id}`);
     }
-    const finalZip = path.join(stage, "agy-acp-server.zip");
-    renameSync(zipPath, finalZip);
-    extractZip(finalZip, stage);
     const stagedBinary = path.join(stage, download.binaryName);
-    const stagedHarness = path.join(stage, "localharness_external");
-    if (!existsSync(stagedBinary)) throw new Error("official kernel archive is missing the executable");
-    if (download.compat && (
-      await sha256File(stagedBinary) !== PRODUCTION_KERNEL_COMPAT_PINS.parSha256 ||
-      await sha256File(stagedHarness) !== PRODUCTION_KERNEL_COMPAT_PINS.externalHarnessSha256
-    )) throw new Error("official kernel extracted payload checksum mismatch");
+    if (download.format === "tar.gz") {
+      const archivePath = path.join(stage, "antigravity-cli.tar.gz");
+      renameSync(partialPath, archivePath);
+      extractTarGz(archivePath, stage);
+      await rm(archivePath, { force: true });
+    } else {
+      renameSync(partialPath, stagedBinary);
+    }
+    if (!existsSync(stagedBinary)) {
+      throw new Error("official kernel package is missing the executable");
+    }
     if (process.platform !== "win32") {
       chmodSync(stagedBinary, 0o755);
-      if (existsSync(stagedHarness)) chmodSync(stagedHarness, 0o755);
     }
-    if (download.compat) {
-      const wrapper = path.join(stage, "agy-acp-server-canary");
-      await writeFileText(wrapper, "#!/bin/bash\nset -euo pipefail\ncd \"$(dirname \"$(readlink -f \"$0\")\")\"\nexec ./agy_acp_server.par --uid= \"$@\"\n");
-      chmodSync(wrapper, 0o755);
+    const binarySha256 = download.format === "binary" ? downloadedSha : await sha256File(stagedBinary);
+    const receipt: ManagedKernelReceipt = {
+      schemaVersion: 1,
+      kernelVersion: OFFICIAL_KERNEL_VERSION,
+      platformId: download.id,
+      archiveSha256: download.sha256,
+      binaryName: download.binaryName,
+      binarySha256
+    };
+    await writeFile(managedInstallReceiptPath(stage), `${JSON.stringify(receipt, null, 2)}\n`, { mode: 0o644 });
+
+    if (existsSync(root)) {
+      const previous = `${stage}.previous`;
+      await rename(root, previous);
+      try {
+        await rename(stage, root);
+      } catch (error) {
+        await rename(previous, root);
+        throw error;
+      }
+      try {
+        await rmdir(previous);
+      } catch {
+        process.stderr.write(`Previous managed kernel files retained at ${previous}\n`);
+      }
+    } else {
+      await rename(stage, root);
     }
-    // 提交失败时回滚旧目录；成功后仅清理空旧目录，保留既有数据供人工检查。
-    const previous = `${stage}.previous`;
-    await rename(root, previous);
-    try { await rename(stage, root); }
-    catch (error) { await rename(previous, root); throw error; }
-    try { await rmdir(previous); }
-    catch { process.stderr.write(`Previous managed kernel files retained at ${previous}\n`); }
-  } finally { await rm(stage, { recursive: true, force: true }); }
-}
-
-function extractZip(zipPath: string, root: string): void {
-  const extracted = process.platform === "win32"
-    ? spawnSync("powershell.exe", ["-NoProfile", "-Command", `Expand-Archive -Force -LiteralPath '${zipPath}' -DestinationPath '${root}'`], { stdio: "inherit", timeout: 60_000 })
-    : spawnSync("python3", ["-c", "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])", zipPath, root], { stdio: "inherit", timeout: 60_000 });
-  if (extracted.status !== 0) throw new Error("official kernel archive could not be extracted");
-}
-
-function compatModulePath(): string {
-  let directory = path.dirname(fileURLToPath(import.meta.url));
-  for (let depth = 0; depth < 6; depth += 1) {
-    const candidate = path.join(directory, "assets", "official-kernel-compat", "rc01", "paseo_model_compat.py");
-    if (existsSync(candidate)) return candidate;
-    directory = path.dirname(directory);
+  } finally {
+    await rm(stage, { recursive: true, force: true });
   }
-  throw new Error("bundled kernel compatibility module is missing from the package");
+}
+
+function extractTarGz(archivePath: string, destination: string): void {
+  const extracted = spawnSync("tar", ["-xzf", archivePath, "-C", destination], {
+    stdio: "inherit",
+    timeout: 60_000
+  });
+  if (extracted.status !== 0) {
+    throw new Error("official kernel tar.gz archive could not be extracted");
+  }
 }
 
 async function downloadFile(url: string, destination: string): Promise<void> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(120_000) });
-  if (!response.ok || response.body === null) throw new Error(`official kernel download failed with HTTP ${response.status}`);
+  const response = await fetch(url, { signal: AbortSignal.timeout(180_000) });
+  if (!response.ok || response.body === null) {
+    throw new Error(`official kernel download failed with HTTP ${response.status}`);
+  }
   const { open } = await import("node:fs/promises");
   const handle = await open(destination, "w", 0o644);
   try {
@@ -274,7 +301,7 @@ async function downloadFile(url: string, destination: string): Promise<void> {
   }
 }
 
-async function sha256File(filePath: string): Promise<string> {
+export async function sha256File(filePath: string): Promise<string> {
   const { open } = await import("node:fs/promises");
   const handle = await open(filePath, "r");
   try {
@@ -285,9 +312,4 @@ async function sha256File(filePath: string): Promise<string> {
   } finally {
     await handle.close();
   }
-}
-
-async function writeFileText(filePath: string, contents: string): Promise<void> {
-  const { writeFile } = await import("node:fs/promises");
-  await writeFile(filePath, contents, { mode: 0o755 });
 }

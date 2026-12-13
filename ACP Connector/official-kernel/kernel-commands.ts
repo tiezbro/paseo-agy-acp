@@ -4,16 +4,22 @@ import { homedir } from "node:os";
 import path from "node:path";
 import {
   ensureManagedOfficialKernel,
-  managedCompatRoot,
   managedOfficialKernelRoot,
-  managedStableWrapper,
+  OFFICIAL_KERNEL_VERSION,
   officialKernelDownload,
-  usesManagedOfficialKernel
+  usesManagedOfficialKernel,
+  verifyManagedKernelReceipt
 } from "./ensure-managed-kernel.js";
-import { OfficialKernelCompatLifecycle } from "./kernel-compat-lifecycle.js";
+import {
+  inspectIsolationHealth,
+  resolveIsolationProfile,
+  type IsolationHealthReport
+} from "./isolation.js";
+import { readProtocolConfig, type ProviderProtocolConfig } from "./protocol-config.js";
 
 export interface KernelDoctorReport {
   readonly adapterVersion: string;
+  readonly kernelVersion: string;
   readonly platform: string;
   readonly arch: string;
   readonly ready: boolean;
@@ -21,41 +27,64 @@ export interface KernelDoctorReport {
     readonly managed: boolean;
     readonly binary?: string;
     readonly executable: boolean;
-    readonly compatibilityVerified?: boolean;
+    readonly checksumVerified?: boolean;
   };
+  readonly isolation: IsolationHealthReport;
   readonly authentication: "not_checked";
   readonly daemon: "not_checked";
   readonly issues: readonly string[];
 }
 
-/** 只读检查本地执行文件及托管收据，不下载、不启动内核、不读取账号凭据。 */
+/** 只读检查本地执行文件、安装收据与四重隔离状态，不下载、不启动内核、不读取账号凭据。 */
 export async function inspectOfficialKernel(
   environment: NodeJS.ProcessEnv,
   version: string
 ): Promise<KernelDoctorReport> {
-  const home = environment.HOME?.trim() || homedir();
+  const home = (process.platform === "win32" ? environment.USERPROFILE : environment.HOME)?.trim() || homedir();
   const configured = environment.PASEO_AGY_ACP_OFFICIAL_BIN?.trim();
   const managed = usesManagedOfficialKernel(configured, home);
   const issues: string[] = [];
+
+  let config: ProviderProtocolConfig = {};
+  try {
+    config = await readProtocolConfig(environment);
+  } catch (error) {
+    issues.push(error instanceof Error ? error.message : "无法读取 ACP provider 配置。");
+  }
+
+  let isolationProfile;
+  try {
+    isolationProfile = resolveIsolationProfile(environment, {
+      appDataDir: config.appDataDir,
+      disableTelemetry: config.disableTelemetry
+    });
+  } catch (error) {
+    issues.push(error instanceof Error ? error.message : "隔离路径配置无效。");
+    isolationProfile = resolveIsolationProfile(
+      { ...environment, GEMINI_HOME: undefined, PASEO_AGY_ACP_APP_DATA_DIR: undefined },
+      { disableTelemetry: config.disableTelemetry }
+    );
+  }
+  const isolation = await inspectIsolationHealth(isolationProfile);
+  issues.push(...isolation.issues);
+
   let binary = configured;
-  let compatibilityVerified: boolean | undefined;
+  let checksumVerified: boolean | undefined;
   if (managed) {
     try {
       const download = officialKernelDownload();
-      binary = download.compat
-        ? managedStableWrapper(home)
-        : path.join(managedOfficialKernelRoot(home), download.binaryName);
-      if (download.compat) {
-        const status = await new OfficialKernelCompatLifecycle({ stateRoot: managedCompatRoot(home) }).status();
-        compatibilityVerified = status.current?.verified === true;
-        issues.push(...status.issues);
-        if (!compatibilityVerified && issues.length === 0) issues.push("托管内核尚未准备或激活，请运行 --prepare-kernel。");
+      const root = managedOfficialKernelRoot(home);
+      binary = path.join(root, download.binaryName);
+      checksumVerified = await verifyManagedKernelReceipt(root, download);
+      if (!checksumVerified) {
+        issues.push(`托管内核 ${OFFICIAL_KERNEL_VERSION} 尚未安装或校验失败，请运行 --prepare-kernel。`);
       }
     } catch (error) {
-      compatibilityVerified = false;
+      checksumVerified = false;
       issues.push(error instanceof Error ? error.message : "无法检查托管内核。");
     }
   }
+
   let executable = false;
   if (binary) {
     try {
@@ -69,19 +98,27 @@ export async function inspectOfficialKernel(
   } else {
     issues.push("未找到当前平台的内核执行路径。");
   }
+
   return {
     adapterVersion: version,
+    kernelVersion: OFFICIAL_KERNEL_VERSION,
     platform: process.platform,
     arch: process.arch,
-    ready: executable && compatibilityVerified !== false && issues.length === 0,
-    kernel: { managed, ...(binary ? { binary } : {}), executable, ...(compatibilityVerified === undefined ? {} : { compatibilityVerified }) },
+    ready: executable && checksumVerified !== false && issues.length === 0,
+    kernel: {
+      managed,
+      ...(binary ? { binary } : {}),
+      executable,
+      ...(checksumVerified === undefined ? {} : { checksumVerified })
+    },
+    isolation,
     authentication: "not_checked",
     daemon: "not_checked",
     issues
   };
 }
 
-/** 显式安装入口与普通 ACP 启动共用同一套哈希、补丁和收据生命周期。 */
+/** 显式安装入口与普通 ACP 启动共用同一套 SHA-256 校验与收据验证。 */
 export async function prepareOfficialKernel(
   environment: NodeJS.ProcessEnv,
   version: string

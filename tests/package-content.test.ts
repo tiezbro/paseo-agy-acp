@@ -15,28 +15,38 @@ describe("published package content", () => {
     expect(parseNpmPackPaths(payload)).toEqual(["README.md", "package.json"]);
   });
 
-  it("contains the P3 CLI and self-owned assets without kernel artifacts", () => {
+  it("contains the v3.0.0 CLI and self-owned assets without legacy compat or kernel artifacts", () => {
     const manifest = JSON.parse(readFileSync(path.join(repositoryRoot, "package.json"), "utf8")) as {
+      version?: string;
       bin?: Record<string, string>;
     };
-    expect(manifest.bin?.["agy-acp-prepare-official-kernel-compat"]).toBe(
-      "scripts/prepare-official-kernel-compat.mjs"
-    );
+    expect(manifest.version).toBe("3.0.0");
+    expect(manifest.bin?.["paseo-agy-acp"]).toBe("dist/ACP Connector/main.js");
+    expect(manifest.bin?.["agy-acp"]).toBe("dist/ACP Connector/main.js");
+    expect(manifest.bin?.["agy-acp-prepare-official-kernel-compat"]).toBeUndefined();
 
     const packedPaths = npmPackDryRunPaths();
     expect(packedPaths).toEqual(expect.arrayContaining([
-      "scripts/prepare-official-kernel-compat.mjs",
-      "assets/official-kernel-compat/rc01/paseo_model_compat.py",
-      "dist/ACP Connector/official-kernel/kernel-compat-lifecycle.js",
-      "dist/ACP Connector/official-kernel/kernel-compat-pins.js",
-      "dist/ACP Connector/official-kernel/kernel-compat-rc01-recipe.js",
-      "dist/ACP Connector/official-kernel/usage.js",
+      "dist/ACP Connector/official-kernel/ensure-managed-kernel.js",
+      "dist/ACP Connector/official-kernel/isolation.js",
+      "dist/ACP Connector/official-kernel/protocol-config.js",
+      "dist/ACP Connector/official-kernel/proxy.js",
+      "dist/ACP Connector/official-kernel/spawn.js",
       "plugins/paseo-agy-acp/paseo-plugin.json",
       "plugins/paseo-agy-acp/package.json",
       "plugins/paseo-agy-acp/index.server.ts",
       "plugins/paseo-agy-acp/OVERVIEW.md"
     ]));
-    expect(packedPaths).not.toContain("plugins/paseo-agy-acp/server/usage.ts");
+    for (const retired of [
+      "scripts/prepare-official-kernel-compat.mjs",
+      "assets/official-kernel-compat/rc01/paseo_model_compat.py",
+      "dist/ACP Connector/official-kernel/kernel-compat-lifecycle.js",
+      "dist/ACP Connector/official-kernel/usage.js",
+      "dist/ACP Connector/official-kernel/system-message-fold.js",
+      "plugins/paseo-agy-acp/server/usage.ts"
+    ]) {
+      expect(packedPaths).not.toContain(retired);
+    }
 
     const prohibited = packedPaths.filter((entry) => (
       /(^|\/)node_modules(?:\/|$)/i.test(entry) ||
@@ -86,8 +96,6 @@ function isExpectedPublishedPath(entry: string): boolean {
     entry === "README.zh-CN.md" ||
     entry === "CHANGELOG.md" ||
     entry === "LICENSE" ||
-    entry === "scripts/prepare-official-kernel-compat.mjs" ||
-    entry === "assets/official-kernel-compat/rc01/paseo_model_compat.py" ||
     /^plugins\/paseo-agy-acp\/(?:paseo-plugin\.json|package\.json|index\.server\.ts|OVERVIEW\.md)$/.test(entry) ||
     /^dist\/ACP Connector\/.+\.(?:js|d\.ts|js\.map)$/.test(entry);
 }
