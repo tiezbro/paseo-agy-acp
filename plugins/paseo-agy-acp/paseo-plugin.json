@@ -1,6 +1,0 @@
-{
-  "id": "paseo-agy-acp",
-  "name": "Antigravity ACP",
-  "description": "通过官方 ACP 内核在 Paseo 中运行 Antigravity agent",
-  "requirements": { "paseo": ">=0.17.4" }
-}

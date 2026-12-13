@@ -224,13 +224,13 @@ sequenceDiagram
 Install the published package on the host running the Paseo daemon. To build the same tarball from source, check out the matching release tag first, then follow the Development section.
 
 ```bash
-npm install --global ./paseo-agy-acp-3.0.0.tgz
+npm install --global ./paseo-agy-acp-3.0.1.tgz
 paseo-agy-acp --prepare-kernel
 paseo-agy-acp --doctor
 paseo-agy-acp --login
 ```
 
-`--prepare-kernel` downloads and SHA-256 verifies pinned `antigravity-cli 1.5.29` in seconds, `--doctor` audits both the binary receipt and 4-layer isolation health, and `--login` runs native `antigravity acp --login` inside the isolated directory (open the printed Google link in any browser, then paste the authorization code or landing URL back into the terminal).
+`--prepare-kernel` downloads and SHA-256 verifies pinned `antigravity-cli 1.5.29` in seconds and auto-creates default `paseo-agy-acp.json` and `config/mcp_config.json` (`0600`, never overwriting existing files). `--doctor` audits the binary receipt, config summary, 4-layer isolation health, OAuth token presence/permissions, and legacy v2 token migration hints. `--login` runs native `antigravity acp --login` inside the isolated directory (open the printed Google link in any browser, then paste the authorization code or landing URL back into the terminal).
 
 Merge the example below into `agents.providers` in `~/.paseo/config.json`. If the daemon cannot find the executable on its `PATH`, use its absolute path in `command`.
 
@@ -251,50 +251,6 @@ Merge the example below into `agents.providers` in `~/.paseo/config.json`. If th
 
 Changes apply to newly launched agents. Select **Antigravity Pro** when creating a session in Paseo.
 
-### Register the provider with the optional Paseo plugin
-
-On Paseo 0.17.4 or later, the companion plugin can register the `paseo-agy-acp` provider.
-
-1. On the Paseo daemon host, install the adapter, prepare the `1.5.29` kernel, and sign in.
-
-   ```bash
-   npm install --global paseo-agy-acp@3.0.0
-   paseo-agy-acp --prepare-kernel
-   ```
-
-2. If you want the companion plugin to register the provider, turn on **Enable plugins** under **Settings → Plugins** for the target daemon, then install the plugin from the same npm release.
-
-   ```bash
-   paseo plugin install npm:paseo-agy-acp@3.0.0:plugins/paseo-agy-acp
-   ```
-
-3. If you already have an `agents.providers["paseo-agy-acp"]` entry in `~/.paseo/config.json`, remove its `extends` and `kind` fields so the plugin registers the provider. Keep any existing `command`, `env`, and other overrides.
-
-   ```json
-   {
-     "agents": {
-       "providers": {
-         "paseo-agy-acp": {
-           "enabled": true,
-           "label": "Antigravity Pro",
-           "command": ["paseo-agy-acp"]
-         }
-       }
-     }
-   }
-   ```
-
-   If the daemon can find the adapter on its `PATH` and you have no overrides, the plugin's defaults are enough.
-
-4. Reload the configuration and check that the plugin is `running`.
-
-   ```bash
-   paseo reload --json
-   paseo plugin ls paseo-agy-acp --json
-   ```
-
-Upgrade the adapter and plugin together.
-
 <!-- readme:configuration -->
 ## Configuration
 
@@ -309,7 +265,7 @@ Upgrade the adapter and plugin together.
 | `AGY_ACP_CANCEL_TIMEOUT_MS` | Cancellation acknowledgement timeout in milliseconds; positive integer (default: `30000`). |
 | `PASEO_AGY_ACP_OFFICIAL_BIN` | Explicit non-managed binary path (primarily for test fixtures). Leave unset to use the pinned managed `1.5.29` binary. |
 
-- **Modes and permissions:** Native `1.5.29` mode IDs are `default`, `accept-edits`, `plan`, and `auto`. Legacy `auto_edit` / `accept_edits` normalize to `accept-edits`, and `yolo` / `dangerously-skip-permissions` normalize to `auto`. By default, `dangerouslySkipPermissions` is **`true`** (automatic tool approval without creating a config file).
+- **Modes and permissions:** Native `1.5.29` mode IDs are `default`, `accept-edits`, `plan`, and `auto`. Legacy `auto_edit` / `accept_edits` normalize to `accept-edits`, and `yolo` / `dangerously-skip-permissions` normalize to `auto`. By default, `dangerouslySkipPermissions` is **`true`**, which presents `default` / `accept-edits` / `auto` with clear Turbo auto-approved descriptions in Paseo while keeping `plan` non-unattended (`paseo.dev/unattended: false`).
 - **Skill discovery:** Scans configured directories, workspace roots, global Gemini/Agents/Codex roots, and Paseo compatibility directories, with workspace skills overriding global skills of the same name. Setting `user-invocable: false` hides a skill from the slash menu. The session's read-only `paseo_skills` MCP server is loaded eagerly and reads only discovered skill directories, up to 1 MiB per file.
 
 <a name="provider-instance-setup"></a>
@@ -356,12 +312,12 @@ paseo reload --json
 
 ### Configure each provider with `paseo-agy-acp.json`
 
-Each provider's isolated `GEMINI_HOME` separates adapter configuration from Google kernel state:
+On first initialization (`--prepare-kernel`, `--login`, or first ACP startup), `paseo-agy-acp` automatically creates the directory tree and default config files (`0700` directories, `0600` files, atomic `wx` create without overwriting existing files) under `<GEMINI_HOME>` (or `~/.gemini` in single-account mode):
 
 ```text
-~/.paseo-agy-acp/<Provider Name>/
-├── paseo-agy-acp.json                  # Optional per-provider config read by paseo-agy-acp
-├── config/mcp_config.json              # Audited by --doctor (and tightened to 0600 on startup)
+~/.paseo-agy-acp/<Provider Name>/       # Or ~/.gemini/ in single-account mode
+├── paseo-agy-acp.json                  # Auto-created default per-provider config (0600)
+├── config/mcp_config.json              # Auto-created default {"mcpServers": {}} (0600), audited by --doctor
 └── antigravity-cli/                    # Default --app-data-dir (0700)
     ├── installation_id                 # Unique per-account device identifier
     └── antigravity-oauth-token         # Per-account OAuth token (0600, isolated from desktop keyring)
@@ -371,7 +327,7 @@ Supported keys in `<GEMINI_HOME>/paseo-agy-acp.json` (unknown keys fail fast):
 
 | Key | Type | Default | Behavior |
 | --- | --- | --- | --- |
-| `dangerouslySkipPermissions` | boolean | **`true`** | Passes `--dangerously-skip-permissions` and marks modes unattended out of the box. Set to `false` to require interactive approval prompts for a specific account. |
+| `dangerouslySkipPermissions` | boolean | **`true`** | Passes `--dangerously-skip-permissions` and marks execution modes unattended (Turbo) out of the box. Set to `false` to require interactive approval prompts for a specific account. |
 | `appDataDir` | relative single-segment string | `"antigravity-cli"` | Passed to `--app-data-dir`; rejects absolute paths and `..`. |
 | `disableTelemetry` | boolean | **`true`** | Passes `--disable-telemetry` when `true`. |
 | `sandbox` | boolean | `false` | Passes `--sandbox` to `antigravity acp`. |
@@ -395,29 +351,29 @@ Example `<GEMINI_HOME>/paseo-agy-acp.json` (enabling sandbox, eager MCP servers,
 
 See the [config reader](./ACP%20Connector/official-kernel/protocol-config.ts) and [config tests](./tests/provider-protocol-config.test.ts) for schema details.
 
-### Upgrading from v2.x to v3.0.0: Behavioral Changes & Migration Guide
+### Upgrading from v2.x to v3: Behavioral Changes & Migration Guide
 
 #### What changes in Paseo & daily operation
 
-- **Permission modes & unattended default:** Paseo now shows `1.5.29` native modes (`Default`, `Accept Edits`, `Plan`) instead of legacy `Auto Edit` / `YOLO`. Because `dangerouslySkipPermissions` defaults to **`true`** in `3.0.0`, tool permissions are auto-approved out of the box unless you explicitly set `"dangerouslySkipPermissions": false` in that provider's `paseo-agy-acp.json`.
+- **Permission modes & unattended default:** Paseo now shows `1.5.29` native modes (`Default`, `Accept Edits`, `Plan`) instead of legacy `Auto Edit` / `YOLO`. Because `dangerouslySkipPermissions` defaults to **`true`** in v3, execution modes are auto-approved (Turbo) out of the box unless you explicitly set `"dangerouslySkipPermissions": false` in that provider's `paseo-agy-acp.json`.
 - **Context & token metrics:** Session context window usage flows natively via `usage_update` into Paseo 0.18.1+.
 - **Cleaner streaming & native model catalog:** Legacy Linux x64 `.par` patches, fixed-effort shims, carousel/system-message rewriters, and adapter-injected HTTP 503/retry text are retired; Paseo receives native `1.5.29` `configOptions` and unmodified streaming chunks with `messageId`.
 - **Faster kernel setup & headless login:** `--prepare-kernel` downloads a single Go binary in seconds (replacing multi-minute Python `.par` patching), and `--login` uses Google's authorization-code paste flow without needing localhost callback port forwarding.
 
 #### Step-by-step migration checklist
 
-1. **Upgrade the adapter (and companion plugin if installed) and prepare `1.5.29`:**
-   - Run `paseo-agy-acp --prepare-kernel` to install and SHA-256 verify `~/.local/opt/antigravity-cli-1.5.29/antigravity`.
+1. **Upgrade the adapter and prepare `1.5.29`:**
+   - Run `paseo-agy-acp --prepare-kernel` to install and SHA-256 verify `~/.local/opt/antigravity-cli-1.5.29/antigravity` and initialize default config files.
    - Legacy `~/.local/opt/agy-acp-server-*` and `~/.local/opt/paseo-agy-acp-kernel-compat` caches are no longer used and can be removed once all old sessions have closed.
 2. **Re-login once per isolated account:**
-   - `1.5.29` stores isolated credentials at `<GEMINI_HOME>/antigravity-cli/antigravity-oauth-token` (`0600`) and does **not** read legacy `<GEMINI_HOME>/antigravity-acp/acp_token.json`.
+   - `1.5.29` stores isolated credentials at `<GEMINI_HOME>/antigravity-cli/antigravity-oauth-token` (`0600`) and does **not** read legacy `<GEMINI_HOME>/antigravity-acp/acp_token.json` (`--doctor` reports `legacyTokenDetected: true` with a migration hint until you log in).
    - Run `GEMINI_HOME=<provider-dir> paseo-agy-acp --login` once for every registered account (keeping `PASEO_AGY_ACP_PROXY_URL` set if that provider uses a proxy).
 3. **Migrate per-provider configuration (`disableSubagents` retired):**
    - Legacy `$GEMINI_HOME/antigravity-acp/config.json` is no longer read. Writing `disableSubagents` into `<GEMINI_HOME>/paseo-agy-acp.json` fails fast with an explicit migration error—use a custom `--agent` profile or `<GEMINI_HOME>/paseo-agy-acp.json` native `1.5.29` options instead.
 4. **Account quota (`--usage` retired):**
-   - `paseo-agy-acp --usage` exits with code 1 and migration guidance in `3.0.0`. Use Paseo's native `usage_update` display for per-session context usage and Google's official interface for account quota.
+   - `paseo-agy-acp --usage` exits with code 1 and migration guidance in v3. Use Paseo's native `usage_update` display for per-session context usage and Google's official interface for account quota.
 5. **Verify every account with `--doctor` before reloading Paseo:**
-   - Run `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor` for each provider and confirm `ready: true`, `kernel.checksumVerified: true`, `isolation.isolated: true`, `isolation.keyringIsolated: true`, and `isolation.mcpConfigPermissionsOk: true`, then run `paseo reload --json`.
+   - Run `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor` for each provider and confirm `ready: true`, `kernel.checksumVerified: true`, `isolation.isolated: true`, `isolation.keyringIsolated: true`, `isolation.oauthTokenPresent: true`, `isolation.oauthTokenPermissionsOk: true`, and `isolation.mcpConfigPermissionsOk: true`, then run `paseo reload --json`.
 
 ### Set a separate proxy for Pro and Max
 
@@ -435,7 +391,7 @@ From each provider's environment on the daemon host, run `paseo-agy-acp --check-
 <!-- readme:operations -->
 ## Operations and verification
 
-Run `paseo-agy-acp --prepare-kernel` in a terminal after upgrading so the `1.5.29` binary download completes outside Paseo's 20-second diagnostic initialization timeout. Then run `paseo-agy-acp --doctor` with each provider's `GEMINI_HOME` to verify `checksumVerified: true` and `isolation.isolated: true` (including `0600` checks on non-empty `mcp_config.json`).
+Run `paseo-agy-acp --prepare-kernel` in a terminal after upgrading so the `1.5.29` binary download completes outside Paseo's 20-second diagnostic initialization timeout. Then run `paseo-agy-acp --doctor` with each provider's `GEMINI_HOME` to verify `checksumVerified: true`, `config`, `isolation.isolated: true`, `isolation.oauthTokenPresent: true`, and `0600` permissions on credentials and `mcp_config.json`.
 
 - [Migrate from the old queue](docs/operations/admission.md)
 - [Verify the lightweight adapter](docs/operations/lightweight-adapter.md)
@@ -444,7 +400,6 @@ Run `paseo-agy-acp --prepare-kernel` in a terminal after upgrading so the `1.5.2
 - [Verify grouped models with a live account](docs/operations/2026-11-22-grouped-model-acceptance.md)
 - [Verify across hosts](docs/operations/paseo-cross-host-e2e.md)
 - [Publish to npm](docs/operations/npm-publishing.md)
-- [Release, install and update the companion plugin](docs/operations/plugin-releases.md)
 
 <!-- readme:development -->
 ## Development

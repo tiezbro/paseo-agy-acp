@@ -1,6 +1,6 @@
 {
   "name": "paseo-agy-acp",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Paseo ACP adapter for the official Google Antigravity CLI 1.5.29 kernel with 4-layer multi-account isolation, daemon context, skills and protocol compatibility",
   "type": "module",
   "author": {
@@ -33,10 +33,6 @@
   },
   "files": [
     "dist",
-    "plugins/paseo-agy-acp/paseo-plugin.json",
-    "plugins/paseo-agy-acp/package.json",
-    "plugins/paseo-agy-acp/index.server.ts",
-    "plugins/paseo-agy-acp/OVERVIEW.md",
     "README.md",
     "README.zh-CN.md",
     "CHANGELOG.md",

@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -19,6 +19,11 @@ import {
 import { inspectOfficialKernel } from "../ACP Connector/official-kernel/kernel-commands.js";
 import type { JsonRpcMessage, JsonRpcRequest } from "../ACP Connector/official-kernel/json-rpc.js";
 import { createNdjsonParser, encodeNdjson } from "../ACP Connector/official-kernel/ndjson.js";
+import {
+  DEFAULT_PROVIDER_CONFIG,
+  ensureDefaultProviderConfig,
+  PROVIDER_CONFIG_FILENAME
+} from "../ACP Connector/official-kernel/protocol-config.js";
 import { OfficialKernelProxy } from "../ACP Connector/official-kernel/proxy.js";
 import { SessionSkillMcpServer } from "../ACP Connector/official-kernel/skill-mcp.js";
 
@@ -33,7 +38,7 @@ async function makeTempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-describe("v3.0.0 四重隔离", () => {
+describe("v3.0.1 四重隔离、默认配置初始化与 --doctor 审计", () => {
   it("校验 appDataDir 单段相对目录名并拒绝绝对路径、穿越或非法字符", () => {
     expect(validateAppDataDirName("antigravity-cli")).toBe("antigravity-cli");
     expect(validateAppDataDirName("account_pro-1.0")).toBe("account_pro-1.0");
@@ -47,7 +52,7 @@ describe("v3.0.0 四重隔离", () => {
     expect(() => expandGeminiHomePath("~bob/accounts", { HOME: "/home/alice" }, "linux")).toThrow(/named-user/);
   });
 
-  it("解析四重隔离档案、创建 0700 隔离目录并剥离 Linux keyring 环境变量", async () => {
+  it("解析四重隔离档案、创建 0700 目录与默认 0600 配置文件并剥离 Linux keyring 环境变量", async () => {
     const home = await makeTempDir("agy-isolation-home-");
     const env: NodeJS.ProcessEnv = {
       HOME: home,
@@ -78,9 +83,31 @@ describe("v3.0.0 四重隔离", () => {
     ]);
 
     await prepareIsolatedDirectory(profile, process.platform);
+    const created = await ensureDefaultProviderConfig(env, process.platform);
+    expect(created).toBe(true);
+    const mcpConfigPath = path.join(profile.geminiDir, "config", "mcp_config.json");
+    const providerConfigPath = path.join(profile.geminiDir, PROVIDER_CONFIG_FILENAME);
+    expect(JSON.parse(await readFile(mcpConfigPath, "utf8"))).toEqual({ mcpServers: {} });
+    expect(JSON.parse(await readFile(providerConfigPath, "utf8"))).toEqual(DEFAULT_PROVIDER_CONFIG);
+
+    // Existing custom configs must never be overwritten on re-initialization.
+    await writeFile(providerConfigPath, JSON.stringify({ sandbox: true }), "utf8");
+    await writeFile(mcpConfigPath, JSON.stringify({ mcpServers: { local: {} } }), "utf8");
+    await prepareIsolatedDirectory(profile, process.platform);
+    expect(await ensureDefaultProviderConfig(env, process.platform)).toBe(false);
+    expect(JSON.parse(await readFile(providerConfigPath, "utf8"))).toEqual({ sandbox: true });
+    expect(JSON.parse(await readFile(mcpConfigPath, "utf8"))).toEqual({ mcpServers: { local: {} } });
+
+    // Explicit PASEO_AGY_ACP_CONFIG skips auto-creating a default file.
+    const explicitPath = path.join(home, "explicit-config.json");
+    expect(await ensureDefaultProviderConfig({ ...env, PASEO_AGY_ACP_CONFIG: explicitPath }, process.platform)).toBe(false);
+    await expect(stat(explicitPath)).rejects.toMatchObject({ code: "ENOENT" });
+
     if (process.platform !== "win32") {
       expect((await stat(profile.geminiDir)).mode & 0o777).toBe(0o700);
       expect((await stat(profile.dataDir)).mode & 0o777).toBe(0o700);
+      expect((await stat(mcpConfigPath)).mode & 0o777).toBe(0o600);
+      expect((await stat(providerConfigPath)).mode & 0o777).toBe(0o600);
     }
 
     const childEnv = isolatedKernelEnvironment(env, "linux");
@@ -91,24 +118,70 @@ describe("v3.0.0 四重隔离", () => {
     expect(childEnv.NO_PROXY).toContain("127.0.0.1");
   });
 
-  it("inspectIsolationHealth 与 --doctor 审计 installation_id 和 mcp_config.json 权限", async () => {
+  it("单账号模式（未设 GEMINI_HOME）同样自动初始化 ~/.gemini/paseo-agy-acp.json 与 config/mcp_config.json", async () => {
+    const home = await makeTempDir("agy-single-home-");
+    const env: NodeJS.ProcessEnv = { HOME: home };
+    const profile = resolveIsolationProfile(env, { platform: process.platform });
+    expect(profile.isolated).toBe(false);
+    await prepareIsolatedDirectory(profile, process.platform);
+    expect(await ensureDefaultProviderConfig(env, process.platform)).toBe(true);
+    expect(JSON.parse(await readFile(path.join(home, ".gemini", PROVIDER_CONFIG_FILENAME), "utf8"))).toEqual(DEFAULT_PROVIDER_CONFIG);
+    expect(JSON.parse(await readFile(path.join(home, ".gemini", "config", "mcp_config.json"), "utf8"))).toEqual({ mcpServers: {} });
+  });
+
+  it("inspectIsolationHealth 与 --doctor 审计 installation_id、OAuth 凭据权限、旧版 v2 迁移提示与 mcp_config.json 权限", async () => {
     const home = await makeTempDir("agy-isolation-health-");
     const geminiDir = path.join(home, "acct-health");
     const binary = path.join(home, "fake-kernel");
     await writeFile(binary, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-    const profile = resolveIsolationProfile({ HOME: home, GEMINI_HOME: geminiDir });
+    const env: NodeJS.ProcessEnv = { HOME: home, GEMINI_HOME: geminiDir, PASEO_AGY_ACP_OFFICIAL_BIN: binary };
+    const profile = resolveIsolationProfile(env);
     await prepareIsolatedDirectory(profile);
+    await ensureDefaultProviderConfig(env);
     await writeFile(path.join(profile.dataDir, "installation_id"), "uuid-account-a\n", "utf8");
 
-    const healthy = await inspectIsolationHealth(profile);
-    expect(healthy.isolated).toBe(true);
-    expect(healthy.installationIdPresent).toBe(true);
-    expect(healthy.mcpConfigPermissionsOk).toBe(true);
-    expect(healthy.issues).toEqual([]);
+    // Legacy v2 token without v3 oauth token produces non-blocking migrationHint.
+    const legacyDir = path.join(geminiDir, "antigravity-acp");
+    await mkdir(legacyDir, { recursive: true });
+    await writeFile(path.join(legacyDir, "acp_token.json"), '{"synthetic":true}\n', { mode: 0o600 });
+
+    const beforeLogin = await inspectOfficialKernel(env, "3.0.1");
+    expect(beforeLogin.ready).toBe(true);
+    expect(beforeLogin.isolation.oauthTokenPresent).toBe(false);
+    expect(beforeLogin.isolation.oauthTokenPermissionsOk).toBe(true);
+    expect(beforeLogin.isolation.legacyTokenDetected).toBe(true);
+    expect(beforeLogin.migrationHint).toContain("--login");
+    expect(beforeLogin.config).toEqual({
+      path: path.join(geminiDir, PROVIDER_CONFIG_FILENAME),
+      exists: true,
+      dangerouslySkipPermissions: true,
+      sandbox: false,
+      disableTelemetry: true,
+      nativeSystemContext: true,
+      appDataDir: DEFAULT_APP_DATA_DIR
+    });
+
+    // Once v3 antigravity-oauth-token exists with 0600, legacy hint clears.
+    const oauthTokenPath = path.join(profile.dataDir, "antigravity-oauth-token");
+    await writeFile(oauthTokenPath, "synthetic-v3-token\n", { mode: 0o600 });
+    const afterLogin = await inspectOfficialKernel(env, "3.0.1");
+    expect(afterLogin.ready).toBe(true);
+    expect(afterLogin.isolation.installationIdPresent).toBe(true);
+    expect(afterLogin.isolation.oauthTokenPresent).toBe(true);
+    expect(afterLogin.isolation.oauthTokenPermissionsOk).toBe(true);
+    expect(afterLogin.isolation.legacyTokenDetected).toBe(false);
+    expect(afterLogin.migrationHint).toBeUndefined();
 
     if (process.platform !== "win32") {
+      // Loose OAuth token permissions trigger warning and ready=false.
+      await chmod(oauthTokenPath, 0o644);
+      const looseToken = await inspectOfficialKernel(env, "3.0.1");
+      expect(looseToken.ready).toBe(false);
+      expect(looseToken.isolation.oauthTokenPermissionsOk).toBe(false);
+      expect(looseToken.issues.some(issue => issue.includes("antigravity-oauth-token"))).toBe(true);
+      await chmod(oauthTokenPath, 0o600);
+
       const mcpConfigDir = path.join(geminiDir, "config");
-      await mkdir(mcpConfigDir, { recursive: true });
       const mcpConfig = path.join(mcpConfigDir, "mcp_config.json");
       // 1.5.29 creates a 0-byte placeholder on first migration; --doctor must not false-fail on it.
       await writeFile(mcpConfig, "", { mode: 0o644 });
@@ -118,10 +191,7 @@ describe("v3.0.0 四重隔离", () => {
 
       await writeFile(mcpConfig, "{}\n", { mode: 0o644 });
       await chmod(mcpConfig, 0o644);
-      const report = await inspectOfficialKernel(
-        { HOME: home, GEMINI_HOME: geminiDir, PASEO_AGY_ACP_OFFICIAL_BIN: binary },
-        "3.0.0"
-      );
+      const report = await inspectOfficialKernel(env, "3.0.1");
       expect(report.kernelVersion).toBe("1.5.29");
       expect(report.ready).toBe(false);
       expect(report.isolation.mcpConfigPermissionsOk).toBe(false);
