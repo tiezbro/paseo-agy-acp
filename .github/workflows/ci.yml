@@ -1,10 +1,9 @@
 name: CI
 
+# Ordinary pushes and pull requests do not run CI. Publishing runs from the
+# version tag. This manual entry is for an explicit check only.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
