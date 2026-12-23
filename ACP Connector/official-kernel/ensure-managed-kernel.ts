@@ -6,8 +6,8 @@ import { chmodSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
-export const OFFICIAL_KERNEL_VERSION = "1.5.29";
-const OFFICIAL_RELEASE_TAG = "1.5.29-4984632496750592";
+export const OFFICIAL_KERNEL_VERSION = "1.6.2";
+const OFFICIAL_RELEASE_TAG = "1.6.2-5702762789470208";
 const RECEIPT_FILENAME = "install-receipt.json";
 
 export interface OfficialKernelDownload {
@@ -31,42 +31,42 @@ const OFFICIAL_KERNEL_DOWNLOADS: Readonly<Record<string, OfficialKernelDownload>
   "linux-x64": Object.freeze({
     id: "linux-x64",
     url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/linux-x64/cli_linux_x64.tar.gz`,
-    sha256: "617ab53be8c77ad6c496ca9d3d108f569612b82785d639c69c45b0075b263555",
+    sha256: "5d27b2b25f8a142815bf412d9a0bbde5e0cba4839f04616e6032f142b190736a",
     format: "tar.gz",
     binaryName: "antigravity"
   }),
   "linux-arm64": Object.freeze({
     id: "linux-arm64",
     url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/linux-arm/cli_linux_arm64.tar.gz`,
-    sha256: "b9669b72775e0fe604ae71389b2b4fd34bf4a0dc8ed4edae7806349a677a6a20",
+    sha256: "857296f25ea145a2f435690a67bb9b5ffabcf1d6d9841be3d03a3a0cd0b25a69",
     format: "tar.gz",
     binaryName: "antigravity"
   }),
   "darwin-arm64": Object.freeze({
     id: "darwin-arm64",
     url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/darwin-arm/cli_mac_arm64.tar.gz`,
-    sha256: "66fd36a9d337ab7328d1c5fc617724c2bc1e4cd42918c4cb59dcaa8e4c26e664",
+    sha256: "4efcdc73c64d8b4021f0eab2b448da902fad8d7398c632fc32de66964e82e59a",
     format: "tar.gz",
     binaryName: "antigravity"
   }),
   "darwin-x64": Object.freeze({
     id: "darwin-x64",
     url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/darwin-x64/cli_mac_x64.tar.gz`,
-    sha256: "3a7daf4897fca675e52cba96a81a94feb8f62d78812b22c27d80621f3acecf5d",
+    sha256: "a721cb3281d1e503a5e176f2ad6747f163e4a9c89b2293fcc5b2105f1967c2e3",
     format: "tar.gz",
     binaryName: "antigravity"
   }),
   "win32-x64": Object.freeze({
     id: "win32-x64",
     url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/windows-x64/cli_windows_x64.exe`,
-    sha256: "1e6bc614f11310a6c6e9c6d643d3309f071d7d9f099e7e24c9007f0fea59e88c",
+    sha256: "3f01a04dff7563f0d88090016de55a3efcbc30fce91b129b0e74565474eb1054",
     format: "binary",
     binaryName: "cli_windows_x64.exe"
   }),
   "win32-arm64": Object.freeze({
     id: "win32-arm64",
     url: `https://storage.googleapis.com/antigravity-public/antigravity-cli/${OFFICIAL_RELEASE_TAG}/windows-arm/cli_windows_arm64.exe`,
-    sha256: "be5ea15ffb58c82f7f59ee028b0d59bde28e9ef18287671c6325810d4573fb59",
+    sha256: "ca742caff430143c711c7d8742351ec5a40683a6160f6b9649d47fb36ccc8e3e",
     format: "binary",
     binaryName: "cli_windows_arm64.exe"
   })
@@ -107,7 +107,10 @@ export function usesManagedOfficialKernel(configured: string | undefined, home =
     path.join(managedOfficialKernelRoot(home), "antigravity"),
     path.join(managedOfficialKernelRoot(home), "cli_windows_x64.exe"),
     path.join(managedOfficialKernelRoot(home), "cli_windows_arm64.exe"),
-    // Legacy v2 managed paths auto-upgrade to managed 1.5.29.
+    // Previous managed paths auto-upgrade to managed 1.6.2.
+    path.join(home, ".local", "opt", "antigravity-cli-1.5.29", "antigravity"),
+    path.join(home, ".local", "opt", "antigravity-cli-1.5.29", "cli_windows_x64.exe"),
+    path.join(home, ".local", "opt", "antigravity-cli-1.5.29", "cli_windows_arm64.exe"),
     path.join(home, ".local", "opt", "paseo-agy-acp-kernel-compat", "agy-acp-kernel-compat-active"),
     path.join(home, ".local", "opt", "agy-acp-server-1.5.2", "agy-acp-server-canary"),
     path.join(home, ".local", "opt", "agy-acp-server-1.4.5", "agy-acp-server-canary"),

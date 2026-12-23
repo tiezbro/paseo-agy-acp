@@ -43,7 +43,7 @@ describe("official capability transport parity", () => {
   });
 
   it.each(["session/new", "session/load", "session/resume", "session/fork", "session/set_config_option"])(
-    "describes official 1.5.29 mode permission policy in %s without changing mode ids or autoReview metadata", async method => {
+    "describes official 1.6.2 mode permission policy in %s without changing mode ids or autoReview metadata", async method => {
       const h = harness();
       try {
         h.send({ jsonrpc: "2.0", id: 11, method, params: { sessionId: "s", cwd: process.cwd(), mcpServers: [] } });
@@ -221,4 +221,34 @@ describe("official capability transport parity", () => {
       } finally { await h.close(); }
     }
   );
+
+  it("preserves native 1.6.2 /usage slash command advertised via available_commands_update", async () => {
+    const h = harness();
+    try {
+      h.reply({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s",
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [
+              { name: "usage", description: "Show session context usage and account quota" },
+              { name: "plan", description: "Plan mode" }
+            ]
+          }
+        }
+      });
+      await vi.waitFor(() => expect(h.toClient).toHaveLength(1));
+      const update = h.toClient[0] as {
+        params: { update: { availableCommands: Array<{ name: string; description: string }> } };
+      };
+      expect(update.params.update.availableCommands).toEqual(
+        expect.arrayContaining([
+          { name: "usage", description: "Show session context usage and account quota" },
+          { name: "plan", description: "Plan mode" }
+        ])
+      );
+    } finally { await h.close(); }
+  });
 });

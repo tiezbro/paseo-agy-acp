@@ -42,7 +42,7 @@ export function extractCwd(
 }
 
 /**
- * 1.5.29 默认优先使用原生 `_meta.antigravity.systemPrompt.append`，避免污染用户提示或打断斜杠命令；
+ * 1.6.2 默认优先使用原生 `_meta.antigravity.systemPrompt.append`，避免污染用户提示或打断斜杠命令；
  * 可通过 `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT=0` 或 `paseo-agy-acp.json` 的 `nativeSystemContext: false` 退回逐轮注入。
  */
 export class PaseoSessionContext {

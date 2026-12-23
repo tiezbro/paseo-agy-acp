@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { runOfficialLogin } from "../ACP Connector/official-kernel/login.js";
 
-describe("官方 1.5.29 acp --login 四重隔离与交互透传", () => {
+describe("官方 1.6.2 acp --login 四重隔离与交互透传", () => {
   it.each([
     { label: "success", exitCode: 0, code: "auth-code-123" },
     { label: "rejected", exitCode: 1, code: "bad-code" }

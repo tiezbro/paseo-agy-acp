@@ -15,12 +15,12 @@ describe("published package content", () => {
     expect(parseNpmPackPaths(payload)).toEqual(["README.md", "package.json"]);
   });
 
-  it("contains the v3.0.1 CLI and self-owned assets without companion plugin, legacy compat or kernel artifacts", () => {
+  it("contains the v3.1.0 CLI and self-owned assets without companion plugin, legacy compat or kernel artifacts", () => {
     const manifest = JSON.parse(readFileSync(path.join(repositoryRoot, "package.json"), "utf8")) as {
       version?: string;
       bin?: Record<string, string>;
     };
-    expect(manifest.version).toBe("3.0.1");
+    expect(manifest.version).toBe("3.1.0");
     expect(manifest.bin?.["paseo-agy-acp"]).toBe("dist/ACP Connector/main.js");
     expect(manifest.bin?.["agy-acp"]).toBe("dist/ACP Connector/main.js");
     expect(manifest.bin?.["agy-acp-prepare-official-kernel-compat"]).toBeUndefined();

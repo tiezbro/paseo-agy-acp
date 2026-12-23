@@ -49,7 +49,7 @@ if (argv.includes("--version")) {
       process.stdout.write(`${await checkEgress(env, argv[3])}\n`);
     } else if (argv.includes("--usage")) {
       process.stderr.write(
-        "paseo-agy-acp v3.0.0 removed --usage account quota polling: antigravity-cli 1.5.29 does not expose a read-only account quota ACP RPC, and consumer OAuth automated quota polling is disallowed. Session context/token usage (usage_update) is passed through natively during ACP sessions.\n"
+        `paseo-agy-acp v3.0.0 removed --usage standalone CLI polling: use the native /usage slash command inside an ACP session (supported since antigravity-cli 1.5.31, pinned ${OFFICIAL_KERNEL_VERSION}) or native usage_update notifications in Paseo.\n`
       );
       process.exitCode = 1;
     } else if (argv.includes("--login")) {

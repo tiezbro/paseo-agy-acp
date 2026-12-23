@@ -28,7 +28,7 @@ it.each(["current", "missing-receipt", "old-version", "wrong-archive-sha", "tamp
     const root = managedOfficialKernelRoot(home);
     const binary = path.join(root, download.binaryName);
     await mkdir(root, { recursive: true });
-    const binaryBytes = Buffer.from("#!/bin/sh\necho fake-1.5.29\n", "utf8");
+    const binaryBytes = Buffer.from("#!/bin/sh\necho fake-1.6.2\n", "utf8");
     await writeFile(binary, binaryBytes, { mode: 0o755 });
     const binarySha = createHash("sha256").update(binaryBytes).digest("hex");
 
