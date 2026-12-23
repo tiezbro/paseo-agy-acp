@@ -73,7 +73,7 @@ describe("official kernel selection", () => {
     expect(() => resolveAcpKernel({}, ["--legacy-kernel"])).toThrow(/scraper kernel was removed/);
   });
 
-  it("builds 1.5.29 antigravity-cli spawn args, isolation flags, and 6-platform Registry download manifest", () => {
+  it("builds 1.6.2 antigravity-cli spawn args, isolation flags, and 6-platform Registry download manifest", () => {
     expect(officialSpawnArgs("/tmp/antigravity")).toEqual([
       "acp",
       "--process-per-session",
@@ -104,10 +104,12 @@ describe("official kernel selection", () => {
       "/extra-b"
     ]);
     expect(resolveOfficialBinary({ PASEO_AGY_ACP_OFFICIAL_BIN: fakeOfficialAgent })).toBe(fakeOfficialAgent);
-    expect(managedOfficialKernelRoot("/home/user")).toBe("/home/user/.local/opt/antigravity-cli-1.5.29");
+    expect(managedOfficialKernelRoot("/home/user")).toBe("/home/user/.local/opt/antigravity-cli-1.6.2");
     expect(usesManagedOfficialKernel(undefined, "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("", "/home/user")).toBe(true);
+    expect(usesManagedOfficialKernel("/home/user/.local/opt/antigravity-cli-1.6.2/antigravity", "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("/home/user/.local/opt/antigravity-cli-1.5.29/antigravity", "/home/user")).toBe(true);
+    expect(usesManagedOfficialKernel("/home/user/.local/opt/antigravity-cli-1.5.29/cli_windows_x64.exe", "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("/home/user/.local/opt/agy-acp-server-1.5.2/agy-acp-server-canary", "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("/home/user/.local/opt/agy-acp-server-1.4.5/agy-acp-server-canary", "/home/user")).toBe(true);
     expect(usesManagedOfficialKernel("/home/user/.local/opt/paseo-agy-acp-kernel-compat/agy-acp-kernel-compat-active", "/home/user")).toBe(true);
@@ -116,38 +118,38 @@ describe("official kernel selection", () => {
     expect(officialKernelDownload("linux", "x64")).toMatchObject({
       format: "tar.gz",
       binaryName: "antigravity",
-      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/linux-x64/cli_linux_x64.tar.gz"),
-      sha256: "617ab53be8c77ad6c496ca9d3d108f569612b82785d639c69c45b0075b263555"
+      url: expect.stringContaining("antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz"),
+      sha256: "5d27b2b25f8a142815bf412d9a0bbde5e0cba4839f04616e6032f142b190736a"
     });
     expect(officialKernelDownload("linux", "arm64")).toMatchObject({
       format: "tar.gz",
       binaryName: "antigravity",
-      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/linux-arm/cli_linux_arm64.tar.gz"),
-      sha256: "b9669b72775e0fe604ae71389b2b4fd34bf4a0dc8ed4edae7806349a677a6a20"
+      url: expect.stringContaining("antigravity-cli/1.6.2-5702762789470208/linux-arm/cli_linux_arm64.tar.gz"),
+      sha256: "857296f25ea145a2f435690a67bb9b5ffabcf1d6d9841be3d03a3a0cd0b25a69"
     });
     expect(officialKernelDownload("darwin", "arm64")).toMatchObject({
       format: "tar.gz",
       binaryName: "antigravity",
-      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/darwin-arm/cli_mac_arm64.tar.gz"),
-      sha256: "66fd36a9d337ab7328d1c5fc617724c2bc1e4cd42918c4cb59dcaa8e4c26e664"
+      url: expect.stringContaining("antigravity-cli/1.6.2-5702762789470208/darwin-arm/cli_mac_arm64.tar.gz"),
+      sha256: "4efcdc73c64d8b4021f0eab2b448da902fad8d7398c632fc32de66964e82e59a"
     });
     expect(officialKernelDownload("darwin", "x64")).toMatchObject({
       format: "tar.gz",
       binaryName: "antigravity",
-      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/darwin-x64/cli_mac_x64.tar.gz"),
-      sha256: "3a7daf4897fca675e52cba96a81a94feb8f62d78812b22c27d80621f3acecf5d"
+      url: expect.stringContaining("antigravity-cli/1.6.2-5702762789470208/darwin-x64/cli_mac_x64.tar.gz"),
+      sha256: "a721cb3281d1e503a5e176f2ad6747f163e4a9c89b2293fcc5b2105f1967c2e3"
     });
     expect(officialKernelDownload("win32", "x64")).toMatchObject({
       format: "binary",
       binaryName: "cli_windows_x64.exe",
-      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/windows-x64/cli_windows_x64.exe"),
-      sha256: "1e6bc614f11310a6c6e9c6d643d3309f071d7d9f099e7e24c9007f0fea59e88c"
+      url: expect.stringContaining("antigravity-cli/1.6.2-5702762789470208/windows-x64/cli_windows_x64.exe"),
+      sha256: "3f01a04dff7563f0d88090016de55a3efcbc30fce91b129b0e74565474eb1054"
     });
     expect(officialKernelDownload("win32", "arm64")).toMatchObject({
       format: "binary",
       binaryName: "cli_windows_arm64.exe",
-      url: expect.stringContaining("antigravity-cli/1.5.29-4984632496750592/windows-arm/cli_windows_arm64.exe"),
-      sha256: "be5ea15ffb58c82f7f59ee028b0d59bde28e9ef18287671c6325810d4573fb59"
+      url: expect.stringContaining("antigravity-cli/1.6.2-5702762789470208/windows-arm/cli_windows_arm64.exe"),
+      sha256: "ca742caff430143c711c7d8742351ec5a40683a6160f6b9649d47fb36ccc8e3e"
     });
   });
 });
@@ -184,7 +186,7 @@ rl.once("line", (line) => {
 });
 
 describe("official kernel adapters", () => {
-  it("maps legacy aliases onto antigravity-cli 1.5.29 live mode ids", () => {
+  it("maps legacy aliases onto antigravity-cli 1.6.2 live mode ids", () => {
     expect(mapToOfficialModeId("accept-edits")).toBe("accept-edits");
     expect(mapToOfficialModeId("auto_edit")).toBe("accept-edits");
     expect(mapToOfficialModeId("accept_edits")).toBe("accept-edits");
@@ -584,7 +586,7 @@ describe("official kernel proxy", () => {
       );
       const initialized = await collected.waitFor((message) => "id" in message && message.id === 1);
       expect(initialized).toMatchObject({
-        result: { agentInfo: { name: "agy-acp", version: "3.0.1" } }
+        result: { agentInfo: { name: "agy-acp", version: "3.1.0" } }
       });
     } finally {
       child.stdin.end();

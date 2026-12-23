@@ -244,7 +244,7 @@ export async function inspectIsolationHealth(
     const mcpConfigPath = path.join(profile.geminiDir, "config", "mcp_config.json");
     try {
       const info = await stat(mcpConfigPath);
-      // 1.5.29 touches an empty 0-byte placeholder on first migration under default umask;
+      // antigravity-cli may touch an empty 0-byte placeholder on first migration under default umask;
       // only non-empty mcp_config.json files can contain credentials/endpoints to protect.
       if (info.isFile() && info.size > 0 && (info.mode & 0o077) !== 0) {
         mcpConfigPermissionsOk = false;

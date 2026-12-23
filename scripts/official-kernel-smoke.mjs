@@ -11,7 +11,7 @@ const officialBin =
   process.env.PASEO_AGY_ACP_OFFICIAL_BIN ??
   path.join(
     process.env.HOME ?? "",
-    ".local/opt/antigravity-cli-1.5.29/antigravity"
+    ".local/opt/antigravity-cli-1.6.2/antigravity"
   );
 
 const child = spawn(process.execPath, [cli], {

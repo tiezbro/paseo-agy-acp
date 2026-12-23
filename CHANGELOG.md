@@ -2,6 +2,21 @@
 
 All notable changes to `paseo-agy-acp` are recorded here.
 
+## 3.1.0 - 2026-12-23
+
+### Changed
+
+- **Pinned Official `antigravity-cli` `1.6.2` Kernel:** Upgraded the managed ACP kernel across all 6 platforms (`linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, `win32-x64`, `win32-arm64`) from ACP Registry `1.5.29` (`1.5.29-4984632496750592`) to `1.6.2` (`1.6.2-5702762789470208`) under `~/.local/opt/antigravity-cli-1.6.2/` with updated SHA-256 checksums.
+- **Automatic Managed-Path Upgrade from `1.5.29`:** Added previous `~/.local/opt/antigravity-cli-1.5.29/` paths to `usesManagedOfficialKernel` so existing explicit managed kernel paths seamlessly upgrade to `1.6.2`.
+- **Aligned Native `/usage` & Migration Messages:** Updated the retired standalone `--usage` CLI hint to point users to the native `/usage` slash command available inside `1.6.2` ACP sessions (`available_commands_update`) and native `usage_update` notifications; dynamically interpolated `OFFICIAL_KERNEL_VERSION` in `--doctor` legacy v2 migration hints.
+- **Updated Bilingual Official Capability Table:** Updated `README.md` and `README.zh-CN.md` capability comparison tables and architecture docs to cover `1.6.2` official kernel gains—in-session `/usage`, 64 MiB personal Gemini media limit, PID 1 `--process-per-session` fix, `session/load`/`resume` `cwd` switching and `session/list` `cwd` filtering, clean stream-close and auth-rebind hang fixes, unconditional kernel credential protection, `settings.json` `allow`/`deny`/`ask` precedence, skill compaction reminders, Agent Plugins 1.1 portable hooks, and line-number-free `read_file` output.
+
+### Upgrade
+
+- Run `paseo-agy-acp --prepare-kernel` to download and SHA-256 verify `antigravity-cli 1.6.2`.
+- Existing v3.0.x `<GEMINI_HOME>/antigravity-cli/antigravity-oauth-token` credentials, `paseo-agy-acp.json` configs, and conversations carry over without re-login.
+- Run `GEMINI_HOME=<provider-dir> paseo-agy-acp --doctor` to verify `kernelVersion: "1.6.2"`, `ready: true`, `checksumVerified: true`, and `isolation.isolated: true`.
+
 ## 3.0.1 - 2026-12-13
 
 ### Added

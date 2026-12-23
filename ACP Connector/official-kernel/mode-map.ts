@@ -1,6 +1,6 @@
 import { isRecord } from "./json-rpc.js";
 
-/** Official live session modes from antigravity-cli 1.5.29. */
+/** Official live session modes from antigravity-cli 1.6.2. */
 export const OFFICIAL_MODE_IDS = ["default", "accept-edits", "plan", "auto"] as const;
 export type OfficialModeId = (typeof OFFICIAL_MODE_IDS)[number];
 

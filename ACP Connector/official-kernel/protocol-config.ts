@@ -125,7 +125,7 @@ export async function readProtocolConfig(
   }
   if ("disableSubagents" in raw) {
     throw new Error(
-      `Unsupported legacy field "disableSubagents" in ${file}: antigravity-cli 1.5.29 ACP _meta no longer supports per-tool disabledTools; remove disableSubagents or configure a custom --agent profile.`
+      `Unsupported legacy field "disableSubagents" in ${file}: antigravity-cli 1.6.2 ACP _meta no longer supports per-tool disabledTools; remove disableSubagents or configure a custom --agent profile.`
     );
   }
   for (const key of Object.keys(raw)) {

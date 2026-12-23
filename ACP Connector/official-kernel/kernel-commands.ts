@@ -127,7 +127,7 @@ export async function inspectOfficialKernel(
   }
 
   const migrationHint = isolation.legacyTokenDetected
-    ? "检测到旧版 v2 凭据（antigravity-acp/acp_token.json），请运行 paseo-agy-acp --login 完成 1.5.29 账号登录迁移。"
+    ? `检测到旧版 v2 凭据（antigravity-acp/acp_token.json），请运行 paseo-agy-acp --login 完成 ${OFFICIAL_KERNEL_VERSION} 账号登录迁移。`
     : undefined;
 
   return {
