@@ -221,7 +221,7 @@ sequenceDiagram
 Install the published package on the host running the Paseo daemon. To build the same tarball from source, check out the matching release tag first, then follow the Development section.
 
 ```bash
-npm install --global ./paseo-agy-acp-3.1.0.tgz
+npm install --global ./paseo-agy-acp-3.1.1.tgz
 paseo-agy-acp --prepare-kernel
 paseo-agy-acp --doctor
 paseo-agy-acp --login

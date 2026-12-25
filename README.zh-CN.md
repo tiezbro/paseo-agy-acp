@@ -219,7 +219,7 @@ sequenceDiagram
 在运行 Paseo daemon 的主机上安装发布包。如果要从源码构建同一个安装包，先切到对应发布 tag，再按「开发验证」步骤打包。
 
 ```bash
-npm install --global ./paseo-agy-acp-3.1.0.tgz
+npm install --global ./paseo-agy-acp-3.1.1.tgz
 paseo-agy-acp --prepare-kernel
 paseo-agy-acp --doctor
 paseo-agy-acp --login

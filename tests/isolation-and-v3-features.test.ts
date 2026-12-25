@@ -38,7 +38,7 @@ async function makeTempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-describe("v3.1.0 四重隔离、默认配置初始化与 --doctor 审计", () => {
+describe("v3.1.1 四重隔离、默认配置初始化与 --doctor 审计", () => {
   it("校验 appDataDir 单段相对目录名并拒绝绝对路径、穿越或非法字符", () => {
     expect(validateAppDataDirName("antigravity-cli")).toBe("antigravity-cli");
     expect(validateAppDataDirName("account_pro-1.0")).toBe("account_pro-1.0");
@@ -145,7 +145,7 @@ describe("v3.1.0 四重隔离、默认配置初始化与 --doctor 审计", () =>
     await mkdir(legacyDir, { recursive: true });
     await writeFile(path.join(legacyDir, "acp_token.json"), '{"synthetic":true}\n', { mode: 0o600 });
 
-    const beforeLogin = await inspectOfficialKernel(env, "3.1.0");
+    const beforeLogin = await inspectOfficialKernel(env, "3.1.1");
     expect(beforeLogin.ready).toBe(true);
     expect(beforeLogin.isolation.oauthTokenPresent).toBe(false);
     expect(beforeLogin.isolation.oauthTokenPermissionsOk).toBe(true);
@@ -164,7 +164,7 @@ describe("v3.1.0 四重隔离、默认配置初始化与 --doctor 审计", () =>
     // Once v3 antigravity-oauth-token exists with 0600, legacy hint clears.
     const oauthTokenPath = path.join(profile.dataDir, "antigravity-oauth-token");
     await writeFile(oauthTokenPath, "synthetic-v3-token\n", { mode: 0o600 });
-    const afterLogin = await inspectOfficialKernel(env, "3.1.0");
+    const afterLogin = await inspectOfficialKernel(env, "3.1.1");
     expect(afterLogin.ready).toBe(true);
     expect(afterLogin.isolation.installationIdPresent).toBe(true);
     expect(afterLogin.isolation.oauthTokenPresent).toBe(true);
@@ -175,7 +175,7 @@ describe("v3.1.0 四重隔离、默认配置初始化与 --doctor 审计", () =>
     if (process.platform !== "win32") {
       // Loose OAuth token permissions trigger warning and ready=false.
       await chmod(oauthTokenPath, 0o644);
-      const looseToken = await inspectOfficialKernel(env, "3.1.0");
+      const looseToken = await inspectOfficialKernel(env, "3.1.1");
       expect(looseToken.ready).toBe(false);
       expect(looseToken.isolation.oauthTokenPermissionsOk).toBe(false);
       expect(looseToken.issues.some(issue => issue.includes("antigravity-oauth-token"))).toBe(true);
@@ -191,7 +191,7 @@ describe("v3.1.0 四重隔离、默认配置初始化与 --doctor 审计", () =>
 
       await writeFile(mcpConfig, "{}\n", { mode: 0o644 });
       await chmod(mcpConfig, 0o644);
-      const report = await inspectOfficialKernel(env, "3.1.0");
+      const report = await inspectOfficialKernel(env, "3.1.1");
       expect(report.kernelVersion).toBe("1.6.2");
       expect(report.ready).toBe(false);
       expect(report.isolation.mcpConfigPermissionsOk).toBe(false);

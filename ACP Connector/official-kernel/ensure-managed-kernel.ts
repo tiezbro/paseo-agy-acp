@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { chmodSync, existsSync, mkdirSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
@@ -152,8 +152,12 @@ export async function ensureManagedOfficialKernel(environment: NodeJS.ProcessEnv
   if (!usesManagedOfficialKernel(configured, home)) return configured ?? "";
   const download = officialKernelDownload();
   const officialRoot = managedOfficialKernelRoot(home);
+  const binaryPath = path.join(officialRoot, download.binaryName);
+  // Lock-free fast path: already-verified managed kernels never contend on the install lock.
+  if (await verifyManagedKernelReceipt(officialRoot, download)) {
+    return binaryPath;
+  }
   return withManagedKernelInstallLock(`${officialRoot}.install-lock`, async () => {
-    const binaryPath = path.join(officialRoot, download.binaryName);
     if (await verifyManagedKernelReceipt(officialRoot, download)) {
       return binaryPath;
     }
@@ -163,11 +167,34 @@ export async function ensureManagedOfficialKernel(environment: NodeJS.ProcessEnv
   });
 }
 
-/** 跨进程互斥覆盖下载、解压与收据写入；只回收确认已退出的本机进程锁。 */
+async function isStaleLockDirectory(lockDir: string, staleGraceMs: number): Promise<boolean> {
+  try {
+    const owner = JSON.parse(await readFile(path.join(lockDir, "owner.json"), "utf8")) as { pid?: unknown };
+    if (typeof owner.pid === "number" && Number.isSafeInteger(owner.pid) && owner.pid > 0) {
+      try {
+        process.kill(owner.pid, 0);
+        return false;
+      } catch (probe) {
+        return (probe as NodeJS.ErrnoException).code === "ESRCH";
+      }
+    }
+  } catch {
+    // owner.json missing or corrupted (e.g., SIGKILL/reboot between mkdir and writeFile).
+  }
+  try {
+    const info = await stat(lockDir);
+    return Date.now() - info.mtimeMs >= staleGraceMs;
+  } catch {
+    return false;
+  }
+}
+
+/** 跨进程互斥覆盖下载、解压与收据写入；安全回收确认已退出或崩溃残留的主锁与 reaper 锁。 */
 export async function withManagedKernelInstallLock<T>(
   lockPath: string,
   action: () => Promise<T>,
-  timeoutMs = 180_000
+  timeoutMs = 180_000,
+  staleGraceMs = 5_000
 ): Promise<T> {
   await mkdir(path.dirname(lockPath), { recursive: true, mode: 0o755 });
   const deadline = Date.now() + timeoutMs;
@@ -188,18 +215,17 @@ export async function withManagedKernelInstallLock<T>(
       try {
         await mkdir(reaper, { mode: 0o700 });
         reaping = true;
-        const owner = JSON.parse(await readFile(path.join(lockPath, "owner.json"), "utf8")) as { pid?: unknown };
-        if (typeof owner.pid === "number" && Number.isSafeInteger(owner.pid) && owner.pid > 0) {
-          try {
-            process.kill(owner.pid, 0);
-          } catch (probe) {
-            if ((probe as NodeJS.ErrnoException).code === "ESRCH") {
-              await rm(lockPath, { recursive: true, force: true });
-            }
-          }
+        await writeFile(path.join(reaper, "owner.json"), JSON.stringify({ pid: process.pid }), "utf8");
+        if (await isStaleLockDirectory(lockPath, staleGraceMs)) {
+          await rm(lockPath, { recursive: true, force: true });
         }
-      } catch {
-        // owner 正在写入、其他回收者工作或损坏时不擅自抢占。
+      } catch (reaperError) {
+        if (
+          (reaperError as NodeJS.ErrnoException).code === "EEXIST" &&
+          (await isStaleLockDirectory(reaper, staleGraceMs))
+        ) {
+          await rm(reaper, { recursive: true, force: true });
+        }
       } finally {
         if (reaping) await rm(reaper, { recursive: true, force: true });
       }

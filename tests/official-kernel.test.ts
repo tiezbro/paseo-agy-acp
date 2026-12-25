@@ -586,7 +586,7 @@ describe("official kernel proxy", () => {
       );
       const initialized = await collected.waitFor((message) => "id" in message && message.id === 1);
       expect(initialized).toMatchObject({
-        result: { agentInfo: { name: "agy-acp", version: "3.1.0" } }
+        result: { agentInfo: { name: "agy-acp", version: "3.1.1" } }
       });
     } finally {
       child.stdin.end();
