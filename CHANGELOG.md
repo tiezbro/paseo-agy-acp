@@ -2,6 +2,13 @@
 
 All notable changes to `paseo-agy-acp` are recorded here.
 
+## 3.1.1 - 2026-12-24
+
+### Fixed
+
+- **Lock-Free Fast Path for Verified Managed Kernels:** `ensureManagedOfficialKernel` now verifies `install-receipt.json` and the binary SHA-256 before acquiring `${officialRoot}.install-lock`, eliminating unnecessary lock contention on every ACP startup once the kernel is installed.
+- **Prevent Permanent Install-Lock Deadlock After Reboot / SIGKILL:** `withManagedKernelInstallLock` now writes `owner.json` inside `.install-lock.reaper` and reclaims stale or dead-PID `.reaper` directories as well as orphaned ownerless lock directories after a grace window (`5s`), preventing a crashed reaper from permanently blocking all providers on `initialize`.
+
 ## 3.1.0 - 2026-12-23
 
 ### Changed
