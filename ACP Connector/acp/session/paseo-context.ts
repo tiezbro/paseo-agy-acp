@@ -40,25 +40,56 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function resolvePaseoHome(environment: NodeJS.ProcessEnv = process.env): string {
-  const configured = environment.PASEO_HOME?.trim();
-  if (configured) {
-    if (configured === "~") return os.homedir();
-    if (configured.startsWith("~/") || configured.startsWith("~\\")) {
-      return path.join(os.homedir(), configured.slice(2));
-    }
-    return configured;
-  }
+function resolveUserHomeDir(environment: NodeJS.ProcessEnv): string {
+  const envHome = environment.HOME?.trim()
+    || (process.platform === "win32" ? environment.USERPROFILE?.trim() : undefined);
+  return envHome || os.homedir();
+}
 
-  const homeDir = environment.HOME || os.homedir();
+function expandHomePrefix(raw: string, homeDir: string): string {
+  if (raw === "~") return homeDir;
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+    return path.join(homeDir, raw.slice(2));
+  }
+  return raw;
+}
+
+/** MAACS host detection: non-empty trimmed MAACS_HOME or MAACS_AGENT_ID. */
+export function isMaacsHost(environment: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(environment.MAACS_HOME?.trim() || environment.MAACS_AGENT_ID?.trim());
+}
+
+export function resolveHostAgentId(environment: NodeJS.ProcessEnv = process.env): string | undefined {
+  return environment.MAACS_AGENT_ID?.trim() || environment.PASEO_AGENT_ID?.trim() || undefined;
+}
+
+export function resolveHostAgentCwd(environment: NodeJS.ProcessEnv = process.env): string | undefined {
+  return environment.MAACS_AGENT_CWD?.trim() || environment.PASEO_AGENT_CWD?.trim() || undefined;
+}
+
+export function resolveHostWorkspaceId(environment: NodeJS.ProcessEnv = process.env): string | undefined {
+  return environment.MAACS_WORKSPACE_ID?.trim() || environment.PASEO_WORKSPACE_ID?.trim() || undefined;
+}
+
+export function resolvePaseoHome(environment: NodeJS.ProcessEnv = process.env): string {
+  const homeDir = resolveUserHomeDir(environment);
+  const maacsHome = environment.MAACS_HOME?.trim();
+  if (maacsHome) return expandHomePrefix(maacsHome, homeDir);
+  if (environment.MAACS_AGENT_ID?.trim()) {
+    return homeDir ? path.join(homeDir, ".maacs") : "";
+  }
+  const paseoHome = environment.PASEO_HOME?.trim();
+  if (paseoHome) return expandHomePrefix(paseoHome, homeDir);
   return homeDir ? path.join(homeDir, ".paseo") : "";
 }
+
+export const resolveHostHome = resolvePaseoHome;
 
 export async function readPaseoDaemonAppendSystemPrompt(
   environment: NodeJS.ProcessEnv = process.env
 ): Promise<string> {
   const home = resolvePaseoHome(environment);
-  const agentId = environment.PASEO_AGENT_ID;
+  const agentId = resolveHostAgentId(environment);
   if (!home || !agentId || agentId.includes("/") || agentId.includes("\\")) return "";
   const cacheKey = path.join(home, "agents", `${agentId}.json`);
 

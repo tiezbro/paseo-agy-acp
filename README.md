@@ -9,7 +9,7 @@
 
 [English](./README.md) | [中文](./README.zh-CN.md) | [Changelog](./CHANGELOG.md)
 
-`paseo-agy-acp` connects Paseo to Google's official Antigravity ACP kernel (`antigravity-cli`) with **mandatory 4-layer multi-account anti-correlation isolation**, **`--doctor` integrity & isolation auditing**, and **zero changes to Paseo itself**. The [latest release (`3.1.0`)](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v3.1.0) pins [ACP Registry `antigravity-acp` `1.6.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v3.1.0/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L9) as a SHA-256 verified single Go binary across 6 platforms—no Python runtime, no `.par` patching, and zero runtime npm dependencies.
+`paseo-agy-acp` connects Paseo and MAACS (`v2.15.0+`) to Google's official Antigravity ACP kernel (`antigravity-cli`) with **mandatory 4-layer multi-account anti-correlation isolation**, **`--doctor` integrity & isolation auditing**, **MAACS/Paseo dual-read & strict skill isolation**, and **zero changes to Paseo itself**. The [latest release (`3.2.0`)](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v3.2.0) pins [ACP Registry `antigravity-acp` `1.6.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v3.2.0/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L9) as a SHA-256 verified single Go binary across 6 platforms—no Python runtime, no `.par` patching, and zero runtime npm dependencies.
 
 <!-- readme:positioning -->
 <a name="purpose"></a>
@@ -221,7 +221,7 @@ sequenceDiagram
 Install the published package on the host running the Paseo daemon. To build the same tarball from source, check out the matching release tag first, then follow the Development section.
 
 ```bash
-npm install --global ./paseo-agy-acp-3.1.1.tgz
+npm install --global ./paseo-agy-acp-3.2.0.tgz
 paseo-agy-acp --prepare-kernel
 paseo-agy-acp --doctor
 paseo-agy-acp --login
@@ -257,13 +257,14 @@ Changes apply to newly launched agents. Select **Antigravity Pro** when creating
 | `PASEO_AGY_ACP_CONFIG` | Optional explicit path to the provider's JSON config file (overrides `<GEMINI_HOME>/paseo-agy-acp.json`). |
 | `PASEO_AGY_ACP_PROXY_URL` | Optional static proxy for this provider's ACP kernel and `--login`: `http://`, `https://`, `socks5://`, or `socks5h://`. |
 | `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT` | Defaults to native `systemPrompt.append` when supported by `1.6.2`. Set to `0` or `false` to fall back to prompt prefixing. |
-| `PASEO_HOME` | Paseo daemon data directory (default: `~/.paseo`). |
+| `MAACS_HOME` | MAACS daemon data directory (takes precedence over `PASEO_HOME`; defaults to `~/.maacs` when `MAACS_AGENT_ID` is set). Activates strict MAACS skill isolation and `maacs_skills`. |
+| `PASEO_HOME` | Legacy Paseo daemon data directory (default: `~/.paseo` when neither `MAACS_HOME` nor `MAACS_AGENT_ID` is set). |
 | `AGY_ACP_DIAGNOSTICS` | Set to `1` to log stage timings to stderr (omits prompt text and credentials). |
 | `AGY_ACP_CANCEL_TIMEOUT_MS` | Cancellation acknowledgement timeout in milliseconds; positive integer (default: `30000`). |
 | `PASEO_AGY_ACP_OFFICIAL_BIN` | Explicit non-managed binary path (primarily for test fixtures). Leave unset to use the pinned managed `1.6.2` binary. |
 
-- **Modes and permissions:** Native `1.6.2` mode IDs are `default`, `accept-edits`, `plan`, and `auto`. Legacy `auto_edit` / `accept_edits` normalize to `accept-edits`, and `yolo` / `dangerously-skip-permissions` normalize to `auto`. By default, `dangerouslySkipPermissions` is **`true`**, which presents `default` / `accept-edits` / `auto` with clear Turbo auto-approved descriptions in Paseo while keeping `plan` non-unattended (`paseo.dev/unattended: false`).
-- **Skill discovery:** Scans configured directories, workspace roots, global Gemini/Agents/Codex roots, and Paseo compatibility directories, with workspace skills overriding global skills of the same name. Setting `user-invocable: false` hides a skill from the slash menu. The session's read-only `paseo_skills` MCP server is loaded eagerly and reads only discovered skill directories, up to 1 MiB per file.
+- **Modes and permissions:** Native `1.6.2` mode IDs are `default`, `accept-edits`, `plan`, and `auto`. Legacy `auto_edit` / `accept_edits` normalize to `accept-edits`, and `maacs.dev/unattended` / `paseo.dev/unattended` normalize to `auto`. By default, `dangerouslySkipPermissions` is **`true`**, which presents `default` / `accept-edits` / `auto` with clear Turbo auto-approved descriptions while dual-writing `maacs.dev/unattended` and `paseo.dev/unattended` in `_meta` (keeping `plan` non-unattended: `false`).
+- **Skill discovery:** Scans configured directories, workspace roots, global Gemini/Agents/Codex roots, and host-specific skill directories with strict host partitioning: MAACS hosts (`MAACS_HOME` or `MAACS_AGENT_ID`) scan `.maacs/skills*` and `<maacsHome>/skills*` without ever mixing `~/.paseo/skills*` and expose `maacs_skills`; legacy Paseo hosts scan `.paseo/skills*` / `~/.paseo/skills*` and expose `paseo_skills`. Workspace skills override global skills of the same name. Setting `user-invocable: false` hides a skill from the slash menu. The session's read-only skill MCP server is loaded eagerly and reads only discovered skill directories, up to 1 MiB per file.
 
 <a name="provider-instance-setup"></a>
 

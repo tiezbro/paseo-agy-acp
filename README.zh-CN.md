@@ -9,7 +9,7 @@
 
 [English](./README.md) | [中文](./README.zh-CN.md) | [Changelog](./CHANGELOG.md)
 
-`paseo-agy-acp` 将 Google 官方 Antigravity ACP 内核（`antigravity-cli`）接入 Paseo，提供**强制四重多账号防关联隔离**、**`--doctor` 一键完整性与安全审计**，且**无需改动 Paseo 本体**。[最新版本（`3.1.0`）](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v3.1.0)全 6 平台锁定 [ACP Registry 官方 `antigravity-acp` `1.6.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v3.1.0/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L9) SHA-256 校验单文件 Go 二进制——无 Python 运行时、无 `.par` 热补丁、零运行时 npm 依赖。
+`paseo-agy-acp` 将 Google 官方 Antigravity ACP 内核（`antigravity-cli`）接入 Paseo 与 MAACS（`v2.15.0+`），提供**强制四重多账号防关联隔离**、**`--doctor` 一键完整性与安全审计**、**MAACS/Paseo 双读与严格技能隔断**，且**无需改动 Paseo 本体**。[最新版本（`3.2.0`）](https://github.com/tiezbro/paseo-agy-acp/releases/tag/v3.2.0)全 6 平台锁定 [ACP Registry 官方 `antigravity-acp` `1.6.2`](https://github.com/tiezbro/paseo-agy-acp/blob/v3.2.0/ACP%20Connector/official-kernel/ensure-managed-kernel.ts#L9) SHA-256 校验单文件 Go 二进制——无 Python 运行时、无 `.par` 热补丁、零运行时 npm 依赖。
 
 <!-- readme:positioning -->
 <a name="产品定位"></a>
@@ -219,7 +219,7 @@ sequenceDiagram
 在运行 Paseo daemon 的主机上安装发布包。如果要从源码构建同一个安装包，先切到对应发布 tag，再按「开发验证」步骤打包。
 
 ```bash
-npm install --global ./paseo-agy-acp-3.1.1.tgz
+npm install --global ./paseo-agy-acp-3.2.0.tgz
 paseo-agy-acp --prepare-kernel
 paseo-agy-acp --doctor
 paseo-agy-acp --login
@@ -255,13 +255,14 @@ paseo-agy-acp --login
 | `PASEO_AGY_ACP_CONFIG` | 可选显式配置文件路径（覆盖 `<GEMINI_HOME>/paseo-agy-acp.json`）。 |
 | `PASEO_AGY_ACP_PROXY_URL` | 当前 Provider 的 ACP 内核与 `--login` 使用的可选静态代理，支持 `http://`、`https://`、`socks5://`、`socks5h://`。 |
 | `PASEO_AGY_ACP_NATIVE_SYSTEM_CONTEXT` | 在 `1.6.2` 支持时默认启用原生 `systemPrompt.append`；设为 `0` 或 `false` 时回退为消息前置说明。 |
-| `PASEO_HOME` | Paseo daemon 数据目录（默认 `~/.paseo`）。 |
+| `MAACS_HOME` | MAACS daemon 数据目录（优先级高于 `PASEO_HOME`；未设但存在 `MAACS_AGENT_ID` 时推导为 `~/.maacs`），并自动启用 MAACS 严格技能隔断与 `maacs_skills`。 |
+| `PASEO_HOME` | 旧版 Paseo daemon 数据目录（未设 `MAACS_HOME` 与 `MAACS_AGENT_ID` 时默认 `~/.paseo`）。 |
 | `AGY_ACP_DIAGNOSTICS` | 设为 `1` 时向 stderr 输出各阶段耗时（不含提示正文与凭据）。 |
 | `AGY_ACP_CANCEL_TIMEOUT_MS` | 等待内核确认取消的超时时间（毫秒，正整数，默认 `30000`）。 |
 | `PASEO_AGY_ACP_OFFICIAL_BIN` | 显式非托管二进制路径（主要用于测试夹具）；留空以使用锁定托管版 `1.6.2`。 |
 
-- **模式与权限：** 原生 `1.6.2` 模式 ID 为 `default`、`accept-edits`、`plan` 与 `auto`。旧配置中的 `auto_edit` / `accept_edits` 自动规范为 `accept-edits`，`yolo` / `dangerously-skip-permissions` 自动规范为 `auto`。`dangerouslySkipPermissions` 默认为 **`true`**，在 Paseo 中为 `default` / `accept-edits` / `auto` 呈现明确的 Turbo 自动审批说明，同时保持 `plan` 为非无人值守（`paseo.dev/unattended: false`）。
-- **技能发现：** 扫描配置目录、工作区根目录、全局 Gemini/Agents/Codex 目录及 Paseo 兼容目录，同名时工作区技能优先于全局技能。设置 `user-invocable: false` 可在斜杠菜单中隐藏。会话级只读 MCP `paseo_skills` 默认急加载，仅读取已发现的技能目录，单文件上限 1 MiB。
+- **模式与权限：** 原生 `1.6.2` 模式 ID 为 `default`、`accept-edits`、`plan` 与 `auto`。旧配置中的 `auto_edit` / `accept_edits` 自动规范为 `accept-edits`，`maacs.dev/unattended` / `paseo.dev/unattended` 均映射为 `auto`。`dangerouslySkipPermissions` 默认为 **`true`**，为 `default` / `accept-edits` / `auto` 呈现明确的 Turbo 自动审批说明，同时在 `_meta` 中双写 `maacs.dev/unattended` 与 `paseo.dev/unattended`（保持 `plan` 为非无人值守 `false`）。
+- **技能发现：** 扫描配置目录、工作区根目录、全局 Gemini/Agents/Codex 目录及按宿主严格分流的技能目录：MAACS 宿主（检测到 `MAACS_HOME` 或 `MAACS_AGENT_ID`）仅扫描 `.maacs/skills*` 与 `<maacsHome>/skills*`、严禁混扫 `~/.paseo/skills*`，内嵌服务名为 `maacs_skills`；旧版 Paseo 宿主保持 `.paseo/skills*` / `~/.paseo/skills*` 与 `paseo_skills`。同名时工作区技能优先于全局技能。设置 `user-invocable: false` 可在斜杠菜单中隐藏。会话级只读技能 MCP 默认急加载，仅读取已发现的技能目录，单文件上限 1 MiB。
 
 <a name="provider-instance-setup"></a>
 

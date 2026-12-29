@@ -164,19 +164,19 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         id: "default",
         name: "Default",
         description: "Turbo (auto-approved): Run all commands and edits without restrictions.",
-        _meta: { "paseo.dev/unattended": true }
+        _meta: { "paseo.dev/unattended": true, "maacs.dev/unattended": true }
       },
       {
         id: "plan",
         name: "Plan",
         description: "Plan carefully before executing a task.",
-        _meta: { "paseo.dev/unattended": false }
+        _meta: { "paseo.dev/unattended": false, "maacs.dev/unattended": false }
       },
       {
         id: "auto",
         name: "Auto",
         description: "Auto-approved (Turbo): Automatically run tools without asking.",
-        _meta: { autoReview: true, "paseo.dev/unattended": true }
+        _meta: { autoReview: true, "paseo.dev/unattended": true, "maacs.dev/unattended": true }
       }
     ]);
 
@@ -224,19 +224,19 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         id: "default",
         name: "Default",
         description: "Ask before running commands or editing files.",
-        _meta: { "paseo.dev/unattended": false }
+        _meta: { "paseo.dev/unattended": false, "maacs.dev/unattended": false }
       },
       {
         id: "plan",
         name: "Plan",
         description: "Plan carefully before executing a task.",
-        _meta: { "paseo.dev/unattended": false }
+        _meta: { "paseo.dev/unattended": false, "maacs.dev/unattended": false }
       },
       {
         id: "auto",
         name: "Auto",
         description: "Automatically decide if commands run.",
-        _meta: { autoReview: true, "paseo.dev/unattended": false }
+        _meta: { autoReview: true, "paseo.dev/unattended": false, "maacs.dev/unattended": false }
       }
     ]);
 
@@ -258,19 +258,19 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         id: "default",
         name: "Default",
         description: "Ask before running commands or editing files.",
-        _meta: { "paseo.dev/unattended": false }
+        _meta: { "paseo.dev/unattended": false, "maacs.dev/unattended": false }
       },
       {
         id: "plan",
         name: "Plan",
         description: "Plan carefully before executing a task.",
-        _meta: { "paseo.dev/unattended": false }
+        _meta: { "paseo.dev/unattended": false, "maacs.dev/unattended": false }
       },
       {
         id: "auto",
         name: "Auto",
         description: "Automatically decide if commands run.",
-        _meta: { autoReview: true, "paseo.dev/unattended": false }
+        _meta: { autoReview: true, "paseo.dev/unattended": false, "maacs.dev/unattended": false }
       }
     ]);
   });

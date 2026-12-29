@@ -3,8 +3,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { StringDecoder } from "node:string_decoder";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { isMaacsHost } from "../acp/session/paseo-context.js";
 import { isRecord } from "./json-rpc.js";
 import { parseFrontmatter, resolveSkillRoots } from "./skill-commands.js";
+
+export type EmbeddedSkillMcpServerName = "maacs_skills" | "paseo_skills";
+
+export function resolveSkillMcpServerName(
+  environment: NodeJS.ProcessEnv = process.env
+): EmbeddedSkillMcpServerName {
+  return isMaacsHost(environment) ? "maacs_skills" : "paseo_skills";
+}
 
 interface SkillEntry { name: string; description: string; directory: string; userInvocable: boolean }
 class SkillMcpMethodError extends Error {}
@@ -63,7 +72,15 @@ export class SessionSkillMcpServer {
     if (this.#closed) throw new Error("技能 MCP 已关闭");
     const token = randomBytes(24).toString("hex");
     this.#scopes.set(token, { cwd });
-    return { token, server: { type: "http", name: "paseo_skills", url: `http://127.0.0.1:${this.#port}/${token}`, headers: [] } };
+    return {
+      token,
+      server: {
+        type: "http",
+        name: resolveSkillMcpServerName(this.environment),
+        url: `http://127.0.0.1:${this.#port}/${token}`,
+        headers: []
+      }
+    };
   }
 
   release(token: string): void { this.#scopes.delete(token); }
@@ -122,7 +139,7 @@ export class SessionSkillMcpServer {
 
   async #dispatch(method: unknown, params: unknown, scope: SkillScope): Promise<unknown> {
     if (method === "initialize") return { protocolVersion: "2025-11-25", capabilities: { tools: {} },
-      serverInfo: { name: "paseo-skills", version: "1.0.0" } };
+      serverInfo: { name: isMaacsHost(this.environment) ? "maacs-skills" : "paseo-skills", version: "1.0.0" } };
     if (method === "ping") return {};
     if (method === "tools/list") return { tools: [
       { name: "list_skills", description: "列出当前会话可读取的技能，使用 read_skill 加载技能和相对引用文件。",

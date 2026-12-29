@@ -2,6 +2,16 @@
 
 All notable changes to `paseo-agy-acp` are recorded here.
 
+## 3.2.0 - 2026-12-28
+
+### Added
+
+- **MAACS `v2.15.0+` Dual-Read & Legacy Paseo Seamless Compatibility:**
+  - **Host Data Root & Context Priority:** Resolves the host data directory in strict trimmed-non-empty order `MAACS_HOME` → (when `MAACS_AGENT_ID` is non-empty) `<HOME>/.maacs` → `PASEO_HOME` → `<HOME>/.paseo`, and reads `MAACS_AGENT_ID` / `MAACS_AGENT_CWD` / `MAACS_WORKSPACE_ID` ahead of `PASEO_*` fallbacks. Agent state lookups stay strictly within `<resolvedHome>/agents/**/<agentId>.json` and never cross-read `~/.paseo/agents/` under a MAACS host.
+  - **Strict Skill Directory Partitioning & Embedded MCP Naming:** Detects MAACS hosts via non-empty `MAACS_HOME` or `MAACS_AGENT_ID`. In MAACS host mode, workspace and host-root skill discovery scans `.maacs/skills*` and `<maacsHome>/skills*` (plus shared skill directories) without ever scanning or falling back to `.paseo/skills*` or `~/.paseo/skills*`, and exposes the embedded skill MCP server as `maacs_skills` (`serverInfo.name = "maacs-skills"`). Legacy Paseo hosts retain `.paseo/skills*`, `~/.paseo/skills*`, and `paseo_skills` unchanged.
+  - **Dual Unattended Mode IDs & Preserved Adapter Assets:** Dual-writes both `maacs.dev/unattended` and `paseo.dev/unattended` in mode `_meta` annotations and accepts both IDs symmetrically on inbound mode mapping (`auto`). Retains all self-owned `PASEO_AGY_ACP_*` variables and `paseo-agy-acp.json` unchanged, running cleanly in zero-`PASEO_*` MAACS outbound environments.
+  - **Capability Flag & Isolated A1–E2 Acceptance Suite:** Advertises `capabilities.maacsDualRead: true` via `--version --capabilities` and adds `tests/maacs-dual-read.test.ts` covering environment resolution, strict skill isolation, dual mode IDs, `clientInfo: { name: "maacs", title: "MAACS" }` handshakes, `"maacs"` MCP key coexistence, and both MAACS and legacy Paseo end-to-end smoke checks.
+
 ## 3.1.1 - 2026-12-24
 
 ### Fixed

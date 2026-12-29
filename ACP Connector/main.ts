@@ -26,7 +26,7 @@ if (argv.includes("--version")) {
           name: "paseo-agy-acp",
           version,
           kernelVersion: OFFICIAL_KERNEL_VERSION,
-          capabilities: { managedKernel: OFFICIAL_KERNEL_VERSION, isolation: 4 }
+          capabilities: { managedKernel: OFFICIAL_KERNEL_VERSION, isolation: 4, maacsDualRead: true }
         })}\n`
       : `${version}\n`
   );

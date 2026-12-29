@@ -12,7 +12,9 @@ const LEGACY_TO_OFFICIAL: Readonly<Record<string, OfficialModeId>> = Object.free
   accept_edits: "accept-edits",
   auto_edit: "accept-edits",
   plan: "plan",
-  auto: "auto"
+  auto: "auto",
+  "paseo.dev/unattended": "auto",
+  "maacs.dev/unattended": "auto"
 });
 
 export interface DescribeOfficialModesOptions {
@@ -100,7 +102,8 @@ function describeMode(option: unknown, unattendedOverride: boolean): unknown {
     ...(turboDescription ? { description: turboDescription } : {}),
     _meta: {
       ...(isRecord(option._meta) ? option._meta : {}),
-      "paseo.dev/unattended": unattended
+      "paseo.dev/unattended": unattended,
+      "maacs.dev/unattended": unattended
     }
   };
 }
