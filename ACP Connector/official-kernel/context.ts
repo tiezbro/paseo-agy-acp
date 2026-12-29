@@ -1,6 +1,7 @@
 import { isRecord } from "./json-rpc.js";
 import {
   readPaseoDaemonAppendSystemPrompt,
+  resolveHostAgentCwd,
   wrapPaseoDaemonContextBlock
 } from "../acp/session/paseo-context.js";
 
@@ -38,7 +39,7 @@ export function extractCwd(
   environment: NodeJS.ProcessEnv = process.env
 ): string | undefined {
   const cwd = isRecord(params) && typeof params.cwd === "string" ? params.cwd.trim() : "";
-  return cwd || environment.PASEO_AGENT_CWD?.trim() || undefined;
+  return cwd || resolveHostAgentCwd(environment);
 }
 
 /**

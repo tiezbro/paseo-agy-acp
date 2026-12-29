@@ -70,7 +70,10 @@ describe("official capability transport parity", () => {
           ...(descriptions[index] === undefined ? {} : { description: descriptions[index] }),
           _meta: {
             ...mode._meta,
-            ...(policies[index] === undefined ? {} : { "paseo.dev/unattended": policies[index] })
+            ...(policies[index] === undefined ? {} : {
+              "paseo.dev/unattended": policies[index],
+              "maacs.dev/unattended": policies[index]
+            })
           }
         }));
         expect(h.toClient).toContainEqual({ jsonrpc: "2.0", id: 11, result: { ...result,

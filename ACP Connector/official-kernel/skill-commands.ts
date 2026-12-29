@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { resolvePaseoHome } from "../acp/session/paseo-context.js";
+import { isMaacsHost, resolvePaseoHome } from "../acp/session/paseo-context.js";
 
 export interface AvailableCommand {
   name: string;
@@ -107,9 +107,12 @@ export function parseFrontmatter(content: string): {
 
 export function resolveSkillRoots(cwd?: string, environment: NodeJS.ProcessEnv = process.env): string[] {
   const roots = new Set<string>();
-  const home = environment.HOME || homedir();
+  const home = environment.HOME?.trim()
+    || (process.platform === "win32" ? environment.USERPROFILE?.trim() : undefined)
+    || homedir();
   const geminiHome = environment.GEMINI_HOME?.trim() || path.join(home, ".gemini");
-  const paseoHome = resolvePaseoHome(environment);
+  const maacsHost = isMaacsHost(environment);
+  const hostHome = resolvePaseoHome(environment);
 
   const readSkillsJson = (filePath: string, baseDir: string): void => {
     if (!existsSync(filePath)) return;
@@ -140,19 +143,19 @@ export function resolveSkillRoots(cwd?: string, environment: NodeJS.ProcessEnv =
     }
   };
 
-  // 1. Workspace declared configs in skills.json
+  // 1. Workspace declared configs in skills.json (strictly partitioned by host)
   if (cwd && existsSync(cwd)) {
-    readSkillsJson(path.join(cwd, ".paseo/skills.json"), cwd);
+    readSkillsJson(path.join(cwd, maacsHost ? ".maacs/skills.json" : ".paseo/skills.json"), cwd);
     readSkillsJson(path.join(cwd, ".agents/skills.json"), cwd);
     readSkillsJson(path.join(cwd, "skills.json"), cwd);
     readSkillsJson(path.join(cwd, ".codex/skills.json"), cwd);
     readSkillsJson(path.join(cwd, ".gemini/config/skills.json"), cwd);
   }
 
-  // 2. Workspace default skill directories
+  // 2. Workspace default skill directories (strictly partitioned by host)
   if (cwd && existsSync(cwd)) {
     const wsDefaults = [
-      path.join(cwd, ".paseo/skills"),
+      path.join(cwd, maacsHost ? ".maacs/skills" : ".paseo/skills"),
       path.join(cwd, ".agents/skills"),
       path.join(cwd, ".codex/skills"),
       path.join(cwd, ".claude/skills"),
@@ -164,19 +167,27 @@ export function resolveSkillRoots(cwd?: string, environment: NodeJS.ProcessEnv =
     }
   }
 
-  // 3. Global declared configs in skills.json
-  // 沿用现有全局声明的 home 相对路径语义；默认与自定义 Paseo home 均可配置。
-  for (const directory of new Set([paseoHome, path.join(home, ".paseo")])) {
-    readSkillsJson(path.join(directory, "skills.json"), home);
+  // 3. Global declared configs in skills.json (MAACS host never scans ~/.paseo)
+  if (maacsHost) {
+    if (hostHome) {
+      readSkillsJson(path.join(hostHome, "skills.json"), home);
+    }
+  } else {
+    // 沿用现有全局声明的 home 相对路径语义；默认与自定义 Paseo home 均可配置。
+    for (const directory of new Set([hostHome, path.join(home, ".paseo")])) {
+      readSkillsJson(path.join(directory, "skills.json"), home);
+    }
   }
   readSkillsJson(path.join(geminiHome, "config/skills.json"), home);
   readSkillsJson(path.join(home, ".agents/skills.json"), home);
   readSkillsJson(path.join(home, ".codex/skills.json"), home);
 
-  // 4. Global default skill directories
+  // 4. Global default skill directories (MAACS host strictly isolates from ~/.paseo)
+  const hostGlobalDirs = maacsHost
+    ? (hostHome ? [path.join(hostHome, "skills")] : [])
+    : [path.join(hostHome, "skills"), path.join(home, ".paseo/skills")];
   const globalDefaults = [
-    path.join(paseoHome, "skills"),
-    path.join(home, ".paseo/skills"),
+    ...hostGlobalDirs,
     path.join(geminiHome, "config/skills"),
     path.join(geminiHome, "antigravity-cli/skills"),
     path.join(home, ".agents/skills"),

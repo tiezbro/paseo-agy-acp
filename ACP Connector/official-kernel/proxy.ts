@@ -23,7 +23,7 @@ import { createNdjsonParser, encodeNdjson } from "./ndjson.js";
 import { createKernelDiagnostics } from "./observability.js";
 import { applyEagerMcpMeta, type ProviderProtocolConfig } from "./protocol-config.js";
 import { augmentAvailableCommands, type AvailableCommand } from "./skill-commands.js";
-import { SessionSkillMcpServer } from "./skill-mcp.js";
+import { resolveSkillMcpServerName, SessionSkillMcpServer } from "./skill-mcp.js";
 import { terminateKernelProcess } from "./spawn.js";
 
 const INITIALIZE_METHOD = "initialize";
@@ -306,8 +306,9 @@ export class OfficialKernelProxy {
       if (isRecord(params)) {
         const servers = Array.isArray(params.mcpServers) ? params.mcpServers : [];
         const names = new Set(servers.flatMap(server => isRecord(server) && typeof server.name === "string" ? [server.name] : []));
-        let name = "paseo_skills";
-        for (let suffix = 2; names.has(name); suffix++) name = `paseo_skills_${suffix}`;
+        const baseName = resolveSkillMcpServerName(this.#env);
+        let name: string = baseName;
+        for (let suffix = 2; names.has(name); suffix++) name = `${baseName}_${suffix}`;
         const skills = await this.#skillMcp.register(cwd);
         setup.token = skills.token;
         eagerServers.unshift(name);
